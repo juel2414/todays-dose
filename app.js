@@ -5650,7 +5650,7 @@ function updateFormSummary(input, info) {
   if (days > 0 && days <= 63) {
     const extra = new Set((input.extraDates || []).map((x) => x.date));
     const restDates = restDateList(input.restDates);
-    const lead = (parseDate(input.startDate).getDay() + 6) % 7; // 월요일 시작
+    const lead = parseDate(input.startDate).getDay(); // 주일(일요일) 시작
     const cells = [];
     for (let i = 0; i < lead; i++) cells.push('<i class="dot-empty"></i>');
     for (let i = 0; i < days; i++) {
@@ -6533,9 +6533,9 @@ function renderPlanCalendar(goal, basis) {
   const month = detailState.month;
   const [y, m] = month.split('-').map(Number);
 
-  // 월요일 시작 격자: 첫 주 앞쪽 빈칸 수
+  // 주일(일요일) 시작 격자: 첫 주 앞쪽 빈칸 수
   const firstDate = `${month}-01`;
-  const lead = (parseDate(firstDate).getDay() + 6) % 7;
+  const lead = parseDate(firstDate).getDay();
   const daysInMonth = new Date(y, m, 0).getDate();
   const cells = [];
   for (let i = 0; i < lead; i++) cells.push('<div class="cal-cell is-empty"></div>');
@@ -6581,7 +6581,7 @@ function renderPlanCalendar(goal, basis) {
       </div>
       <p class="cal-mobile-hint">${t('칸의 숫자는 그날 할 분량이에요. 자세한 내용은 목록에서 볼 수 있어요.')}</p>
       <div class="cal-grid">
-        ${WEEKDAY_ORDER.map((d) => `<div class="cal-weekday ${d === 0 ? 'is-sun' : d === 6 ? 'is-sat' : ''}">${weekdayName(d)}</div>`).join('')}
+        ${[0, 1, 2, 3, 4, 5, 6].map((d) => `<div class="cal-weekday ${d === 0 ? 'is-sun' : d === 6 ? 'is-sat' : ''}">${weekdayName(d)}</div>`).join('')}
         ${cells.join('')}
       </div>
     </div>
