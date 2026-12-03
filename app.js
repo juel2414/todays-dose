@@ -6122,7 +6122,7 @@ function describePosition(goal) {
   const cur = goal.progress.current;
   if (goal.type === 'book') {
     return `${cur < bookFirstPage(goal.book) ? t('아직 읽지 않음') : t('p.{page}까지 읽음', { page: cur })} · ${
-      t('완료 챕터 {done}/{total}', { done: completedChapterCount(goal.book, cur), total: goal.book.chapters.length })}`;
+      t('완료 챕터 {done}/{total}', { done: completedChapterCount(goal.book, cur), total: includedChapterRanges(goal.book).length })}`;
   }
   if (goal.type === 'bible') {
     return cur === 0 ? t('아직 읽지 않음')
@@ -6133,6 +6133,24 @@ function describePosition(goal) {
       goal.custom.items[cur - 1] ? ` · ${goal.custom.items[cur - 1]}` : ''}`;
   }
   return cur === 0 ? t('아직 듣지 않음') : t('{n}강까지 완료', { n: cur });
+}
+
+/** 그룹 멤버 진도 표의 "현재 위치": 위치 + 몇 분의 몇 완료 (책은 완료 챕터와 마지막으로 끝낸 챕터 이름) */
+function renderMemberPosition(goal) {
+  useUnitOf(goal);
+  const cur = goal.progress.current;
+  if (goal.type === 'book') {
+    if (cur < bookFirstPage(goal.book)) return '<span class="mono">—</span>';
+    const chs = includedChapterRanges(goal.book);
+    const done = completedChapterCount(goal.book, cur);
+    const lastName = done ? chs[done - 1].name : '';
+    return `<span class="mono">p.${cur}</span>
+      <span class="pos-sub"><b>${t('챕터 {done}/{total} 완료', { done, total: chs.length })}</b>${lastName ? ` · <span title="${escapeHtml(lastName)}">${escapeHtml(lastName)}</span>` : ''}</span>`;
+  }
+  const basis = goal.type === 'bible' ? 'bible' : goal.type === 'custom' ? 'custom' : 'lecture';
+  const total = goal.type === 'bible' ? bibleTotalChapters(goal.bible) : goal.type === 'custom' ? goal.custom.total : goal.lecture.titles.length;
+  if (cur <= 0) return '<span class="mono">—</span>';
+  return `<span class="pos-sub"><b>${escapeHtml(formatFraction(cur, total, basis))} ${t('완료')}</b></span>`;
 }
 
 /** 계획 대비 현황: 숫자 4개 + 진행 막대(권장 위치 · 실제 위치 표시) + 안내 문구 (내 화면·관리자 화면 공용) */
@@ -9607,7 +9625,7 @@ function renderLeaderGroup(group) {
       <div class="member-row">
         <a class="member-name member-link" href="#/group/${escapeHtml(group.id)}/member/${escapeHtml(r.m.user_id)}/${escapeHtml(r.goal.id)}"><span class="avatar">${initial(profileName(r.m))}</span>${name}</a>
         <span class="member-bar"><span class="bar"><span class="${r.kind === 'behind' ? 'is-behind' : ''}" style="width:${r.s.percent}%"></span></span><span class="num-font pct">${r.s.percent}%</span></span>
-        <span class="mono">${escapeHtml(r.s.done > 0 ? formatPosition(r.goal, r.s.basis, r.s.done) : '—')}</span>
+        <span class="member-pos">${renderMemberPosition(r.goal)}</span>
         <span>${renderStatusBadge(r.s)}</span>
         <span class="muted small">${relativeDay(last, today)}</span>
       </div>`;
@@ -10187,6 +10205,7 @@ const EN = {
     'The admin changed this book (title, chapters or pages). Check the preview to apply the changes to your plan.',
   '반영 미리보기': 'Preview changes',
   '현재 위치': 'Current position',
+  '챕터 {done}/{total} 완료': (p) => `${p.done}/${p.total} chapters done`,
   '오늘 할 일': 'Today',
   '마지막으로 읽은 페이지': 'Last page read',
   '완료한 강의 수': 'Lectures completed',

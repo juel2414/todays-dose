@@ -1728,7 +1728,7 @@ tr.is-today .row-check:checked::after, .cal-cell.is-today .row-check:checked::af
 .filter-pill.is-active { background: var(--text); border-color: var(--text); color: #fff; }
 .member-table-wrap { overflow-x: auto; }
 .member-table { min-width: 720px; display: flex; flex-direction: column; }
-.member-row { display: grid; grid-template-columns: minmax(140px, 1.3fr) minmax(180px, 2fr) 90px 150px 90px; gap: 14px; align-items: center; padding: 13px 4px; border-bottom: 1px solid #ececea; }
+.member-row { display: grid; grid-template-columns: minmax(140px, 1.3fr) minmax(160px, 1.6fr) minmax(150px, 1.2fr) 150px 90px; gap: 14px; align-items: center; padding: 13px 4px; border-bottom: 1px solid #ececea; }
 .member-row.is-head { padding: 0 4px 10px; border-bottom: 2px solid var(--text); font: 500 11px var(--mono); letter-spacing: .03em; color: var(--muted); }
 .member-name { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; color: var(--text); text-decoration: none; min-width: 0; }
 a.member-name:hover { text-decoration: underline; }
@@ -2720,3 +2720,8 @@ tr.is-today .check-mark { color: #fff; }
 .is-skip-only .col-drag, .is-skip-only [data-ch-bulk="up"], .is-skip-only [data-ch-bulk="down"], .is-skip-only [data-ch-bulk="delete"] { display: none !important; }
 .is-skip-only .gf-hint { display: block; margin-bottom: 8px; }
 .is-skip-only .chapter-table .input[readonly] { background: transparent; }
+
+/* 그룹 멤버 진도: 현재 위치 + 몇 분의 몇 완료 */
+.member-pos { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.member-pos .pos-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.member-pos .pos-sub b { color: var(--text); font-weight: 700; }
