@@ -103,7 +103,7 @@ const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const WEEKDAYS_KO = ['일', '월', '화', '수', '목', '금', '토'];
 const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // 화면 표시 순서: 월~일
+const WEEKDAY_ORDER = [0, 1, 2, 3, 4, 5, 6]; // 화면 표시 순서: 주일(일)~토
 
 function pad2(n) {
   return String(n).padStart(2, '0');
@@ -161,7 +161,7 @@ function weekdayLabel(str) {
   return weekdayName(parseDate(str).getDay());
 }
 
-/** 쉬는 요일 목록 → "월·수" / "Mon·Wed" (월요일부터) */
+/** 쉬는 요일 목록 → "일·수" / "Sun·Wed" (주일부터) */
 function weekdayListLabel(days) {
   return WEEKDAY_ORDER.filter((d) => days.includes(d)).map(weekdayName).join('·');
 }
@@ -3029,10 +3029,10 @@ function renderMotivationCard() {
 
 function renderMotivationCardInner() {
   const today = todayStr();
-  const offset = (parseDate(today).getDay() + 6) % 7; // 월요일 = 0
-  const monday = addDays(today, -offset);
+  // 이번 주: 주일(일요일)부터 토요일까지
+  const sunday = addDays(today, -parseDate(today).getDay());
   const days = Array.from({ length: 7 }, (_, i) => {
-    const date = addDays(monday, i);
+    const date = addDays(sunday, i);
     return { date, stamp: dayStampOf(date, today), label: weekdayLabel(date) };
   });
   const doneN = days.filter((d) => d.stamp === 'done').length;
@@ -6516,7 +6516,7 @@ function shiftMonth(key, n) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
 }
 
-/** 달력 보기: 한 달씩, 월요일 시작 */
+/** 달력 보기: 한 달씩, 주일(일요일) 시작 */
 function renderPlanCalendar(goal, basis) {
   const today = todayStr();
   const rows = buildTimeline(goal, basis);
