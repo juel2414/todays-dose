@@ -33,7 +33,7 @@ const HELP_TEXT = {
       start: [
         ['start-1-new', '새 목표 만들기', ['오른쪽 위 **+ 새 목표 추가**를 눌러요', '종류(책·강의·성경 통독·기타)를 고르고 제목을 써요', '시작일·마감일을 정하고 **목표 추가**를 눌러요'], '**○주 동안** 버튼으로 마감일을 바로 정할 수 있어요.'],
         ['start-2-toc', '책 목차 넣기', ['**목차 사진 올리기**를 누르면 AI가 챕터와 페이지를 채워요', '빈 칸만 확인해요', '마지막 페이지를 입력해요']],
-        ['start-3-rest', '쉬는 날 정하기', ['쉬는 요일을 골라요', '**더 정하기**를 펼쳐 행사 같은 특정 쉬는 날을 골라요', '여유 있는 날을 정하면 그날 더 많이 배정돼요']],
+        ['start-3-rest', '쉬는 날 정하기', ['쉬는 요일을 골라요', '**더 정하기**를 펼치고 **달력에서 고르기**를 눌러요', '쉴 날짜를 눌러 여러 개 골라요. Shift를 누른 채 누르면 사이 날짜까지 골라져요', '메모(예: 수련회)를 적고 **+ n일 추가**를 눌러요', '여유 있는 날을 정하면 그날 더 많이 배정돼요'], '이미 넣은 쉬는 날은 달력에 빨갛게 보여요. 다시 누르면 빠져요.'],
         ['start-4-install', '앱 다운로드', ['첫 화면에서 **앱 다운로드**를 눌러요', '안드로이드는 **설치**를 누르면 끝이에요. 아이폰은 안내대로 **공유 → 홈 화면에 추가**를 눌러요', '홈 화면에 생긴 **오늘분량** 아이콘으로 열어요'], '카카오톡 링크나 삼성 인터넷에서는 설치가 잘 안 돼요. 아이폰은 **Safari**, 안드로이드는 **크롬**으로 열어 주세요.'],
         ['start-5-notify', '아침·저녁 알림 켜기', ['앱 위쪽의 **종 모양** 버튼을 눌러요', '**이 기기에서 알림 켜기**를 누르고 알림을 허용해요', '아침·저녁 알림 시간을 골라요. 아침엔 오늘 할 분량, 저녁엔 남은 분량이 와요'], '아이폰은 홈 화면에 추가한 앱에서만 알림이 와요. **시험 알림 보내기**로 바로 확인해 보세요.'],
       ],
@@ -45,8 +45,8 @@ const HELP_TEXT = {
       ],
       member: [
         ['member-1-join', '그룹 들어가기', ['관리자가 보낸 초대 링크를 누르고 **참여하기**를 눌러요', '또는 그룹 화면에서 6자리 코드를 넣고 **참여하기**를 눌러요']],
-        ['member-2-plan', '필독서·필수 시청 계획 세우기', ['대시보드 오른쪽 **그룹에서 받은 항목**에서 **계획 세우기**를 눌러요', '날짜만 정하면 돼요. 제목과 목차는 잠겨 있어요']],
-        ['member-3-changed', '관리자가 내용을 바꿨을 때', ['안내 띠의 **적용 미리보기**로 바뀐 내용을 확인해요', '확인한 뒤 **적용**해요. 내 진도와 날짜는 그대로예요'], '관리자는 그룹 항목의 진도만 볼 수 있어요. 개인 목표는 보이지 않아요.'],
+        ['member-2-plan', '필독서·필수 시청 계획 세우기', ['대시보드 오른쪽 **그룹에서 받은 항목**에서 **계획 세우기**를 눌러요', '관리자가 정한 일정이 미리 채워져 있어요. 날짜는 바꿔도 되고, 제목과 목차는 잠겨 있어요']],
+        ['member-3-changed', '관리자가 내용을 바꿨을 때', ['안내 띠의 **적용 미리보기**로 바뀐 내용을 확인해요', '확인한 뒤 **적용**해요. 내 진도와 날짜는 그대로예요'], '관리자가 일정을 바꾸면 **반영 미리보기**나 **그대로 두기**를 고를 수 있어요. 관리자는 그룹 항목의 진도만 보고, 개인 목표는 보이지 않아요.'],
       ],
       leader: [
         ['leader-1-create', '그룹 만들기', ['그룹 화면에서 그룹 이름을 입력해요', '**만들기**를 눌러요']],
@@ -87,7 +87,7 @@ const HELP_TEXT = {
       start: [
         ['start-1-new', 'Create a new goal', ['Tap **+ New goal** at the top right', 'Pick a type (book, course, Bible reading, other) and enter a title', 'Set the start and end dates, then tap **Add goal**'], 'Use the **○ weeks** buttons to set the deadline in one tap.'],
         ['start-2-toc', 'Add a book’s contents', ['Tap **Upload contents photo** and AI fills in chapters and pages', 'Just check the empty fields', 'Enter the last page']],
-        ['start-3-rest', 'Set days off', ['Pick your weekly days off', 'Open **More options** and pick specific days off, like events', 'Mark lighter-schedule days to get more on those days']],
+        ['start-3-rest', 'Set days off', ['Pick your weekly days off', 'Open **More options** and tap **Pick on calendar**', 'Tap dates to pick several. Hold Shift to pick everything in between', 'Add a note (e.g. retreat) and tap **+ Add n days**', 'Mark lighter-schedule days to get more on those days'], 'Days off you’ve added show in red on the calendar. Tap one again to remove it.'],
         ['start-4-install', 'Get the app', ['On the first screen, tap **Get the app**', 'On Android, tap **Install** — done. On iPhone, follow the guide: **Share → Add to Home Screen**', 'Open **Today’s Dose** from your Home Screen'], 'Installing from a KakaoTalk link or Samsung Internet may not work. Use **Safari** on iPhone and **Chrome** on Android.'],
         ['start-5-notify', 'Turn on morning & evening reminders', ['Tap the **bell** button at the top', 'Tap **Turn on for this device** and allow notifications', 'Pick your morning and evening times. Mornings: today’s dose. Evenings: what’s left'], 'On iPhone, reminders only arrive in the Home Screen app. Use **Send a test** to check right away.'],
       ],
@@ -99,8 +99,8 @@ const HELP_TEXT = {
       ],
       member: [
         ['member-1-join', 'Join a group', ['Tap the invite link from your admin, then tap **Join**', 'Or enter the 6-character code on the Groups screen and tap **Join**']],
-        ['member-2-plan', 'Plan required reading or viewing', ['On the dashboard, find **From your groups** and tap **Make a plan**', 'Just set the dates. The title and contents are locked']],
-        ['member-3-changed', 'When your admin updates an item', ['Tap **Preview changes** in the banner to see what changed', 'Tap **Apply** after checking. Your progress and dates stay the same'], 'Admins only see progress on group items. Your personal goals stay private.'],
+        ['member-2-plan', 'Plan required reading or viewing', ['On the dashboard, find **From your groups** and tap **Make a plan**', 'Your admin’s schedule is already filled in. You can change the dates; the title and contents are locked']],
+        ['member-3-changed', 'When your admin updates an item', ['Tap **Preview changes** in the banner to see what changed', 'Tap **Apply** after checking. Your progress and dates stay the same'], 'If your admin changes the schedule, choose **Preview changes** or **Keep mine**. Admins only see progress on group items; your personal goals stay private.'],
       ],
       leader: [
         ['leader-1-create', 'Create a group', ['Enter a group name on the Groups screen', 'Tap **Create**']],
@@ -140,7 +140,7 @@ function renderHelp(root) {
 
   const guides = tab === 'faq' ? '' : (T.guides[tab] || []).map(([img, title, steps, tip], i) => `
     <article class="help-item">
-      <figure class="help-shot"><img src="help/v2/${img}.jpg" alt="${escapeHtml(title)}" loading="lazy"></figure>
+      <figure class="help-shot"><img src="help/v2/${img}.jpg?v=20261203" alt="${escapeHtml(title)}" loading="lazy"></figure>
       <div class="help-body">
         <div class="help-item-head"><span class="mono">${String(i + 1).padStart(2, '0')}</span><h2>${escapeHtml(title)}</h2></div>
         <ol class="help-steps">${steps.map((s, k) => `<li><span class="help-num">${k + 1}</span><span>${helpMd(s)}</span></li>`).join('')}</ol>
