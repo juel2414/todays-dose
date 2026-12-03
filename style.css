@@ -2685,3 +2685,33 @@ tr.is-today .check-mark { color: #fff; }
 .gf-schedule-hint { flex-basis: 100%; color: var(--primary); }
 .notice-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .notice-row .notice-actions .btn-outline { background: transparent; border-color: var(--primary-ink); color: var(--primary-ink); }
+
+/* 안 읽는 챕터 (계획에서 제외) */
+.chapter-editor .chapter-table { table-layout: fixed; }
+.chapter-editor .chapter-table thead th:nth-child(1) { width: 30px; }
+.chapter-editor .chapter-table thead th:nth-child(2) { width: 28px; }
+.chapter-editor .chapter-table thead th:nth-child(3) { width: 34px; }
+.chapter-editor .chapter-table thead th:nth-child(5) { width: 96px; }
+.chapter-editor .chapter-table thead th:nth-child(6) { width: 64px; }
+.chapter-editor .chapter-table thead th:nth-child(7) { width: 128px; }
+.chapter-editor .chapter-table .ch-name { width: 100%; min-width: 0; }
+@media (max-width: 760px) {
+  .chapter-editor .chapter-table thead th:nth-child(5) { width: 62px; }
+  .chapter-editor .chapter-table thead th:nth-child(6) { width: 38px; }
+  .chapter-editor .chapter-table thead th:nth-child(7) { width: 84px; }
+  .chapter-table .ch-insert { display: none; }
+  .ch-skip { padding: 0 7px; font-size: 11px; }
+}
+.ch-skip {
+  height: 26px; padding: 0 10px; margin-right: 2px;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: transparent; color: var(--muted);
+  font: 600 12px var(--font); cursor: pointer; vertical-align: middle;
+}
+.ch-skip:hover { border-color: var(--text-2); color: var(--text); }
+.ch-skip[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: #fff; }
+.ch-skip:disabled { cursor: default; opacity: .7; }
+#chapter-rows tr.is-skip .ch-name,
+#chapter-rows tr.is-skip .ch-start,
+#chapter-rows tr.is-skip .ch-end { color: #a5a5a0; text-decoration: line-through; }
+#chapter-rows tr.is-skip .ch-no { color: #b5b5b0; }

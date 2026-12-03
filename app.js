@@ -319,49 +319,81 @@ function cumulativeOnDate(plan, date) {
  *   페이지 단위 수 = 마지막으로 읽은 페이지 - (첫 챕터 시작 페이지 - 1)
  * ========================================================================= */
 
-/** 챕터 목록에 끝 페이지를 붙여 반환: [{ index, name, startPage, endPage }] */
+/** 챕터 목록에 끝 페이지를 붙여 반환: [{ index, name, startPage, endPage, skip }] (skip: 읽지 않는 챕터) */
 function getChapterRanges(book) {
   return book.chapters.map((ch, i) => ({
     index: i,
     name: ch.name,
     startPage: ch.startPage,
     endPage: i < book.chapters.length - 1 ? book.chapters[i + 1].startPage - 1 : book.lastPage,
+    skip: !!ch.skip,
   }));
+}
+
+/** 읽을 챕터만 (제외한 챕터는 계획·진도에서 빠진다) */
+function includedChapterRanges(book) {
+  return getChapterRanges(book).filter((ch) => !ch.skip);
+}
+
+function hasSkippedChapters(book) {
+  return book.chapters.some((c) => c.skip);
 }
 
 function bookFirstPage(book) {
   return book.chapters[0].startPage;
 }
 
+/** 읽을 페이지 수 (제외한 챕터의 페이지는 빼고) */
 function bookTotalPages(book) {
-  return book.lastPage - bookFirstPage(book) + 1;
+  if (!hasSkippedChapters(book)) return book.lastPage - bookFirstPage(book) + 1;
+  return includedChapterRanges(book).reduce((n, ch) => n + Math.max(0, ch.endPage - ch.startPage + 1), 0);
 }
 
-/** 페이지 번호 → 읽은 페이지 수 */
+/** 페이지 번호 → 읽은 페이지 수 (제외한 챕터 페이지는 세지 않음) */
 function pageToUnits(book, page) {
-  return clamp(page - (bookFirstPage(book) - 1), 0, bookTotalPages(book));
+  if (!hasSkippedChapters(book)) return clamp(page - (bookFirstPage(book) - 1), 0, bookTotalPages(book));
+  return includedChapterRanges(book).reduce((n, ch) => n + clamp(Math.min(page, ch.endPage) - ch.startPage + 1, 0, ch.endPage - ch.startPage + 1), 0);
 }
 
-/** 읽은 페이지 수 → 페이지 번호 */
+/** 읽은 페이지 수 → 페이지 번호 (제외한 챕터는 건너뜀) */
 function unitsToPage(book, units) {
-  return bookFirstPage(book) - 1 + units;
+  if (!hasSkippedChapters(book) || units <= 0) return bookFirstPage(book) - 1 + Math.max(0, units);
+  let left = units;
+  let last = bookFirstPage(book) - 1;
+  for (const ch of includedChapterRanges(book)) {
+    const len = Math.max(0, ch.endPage - ch.startPage + 1);
+    if (left <= len) return ch.startPage + left - 1;
+    left -= len;
+    last = ch.endPage;
+  }
+  return last;
 }
 
-/** 끝 페이지까지 다 읽은 챕터 수 */
+/** 끝 페이지까지 다 읽은 챕터 수 (읽을 챕터만) */
 function completedChapterCount(book, lastReadPage) {
-  return getChapterRanges(book).filter((ch) => ch.endPage <= lastReadPage).length;
+  return includedChapterRanges(book).filter((ch) => ch.endPage <= lastReadPage).length;
 }
 
 /** 완료 챕터 수 → 그 챕터의 끝 페이지 (0개면 첫 페이지 - 1) */
 function chapterCountToPage(book, count) {
   if (count <= 0) return bookFirstPage(book) - 1;
-  const ranges = getChapterRanges(book);
+  const ranges = includedChapterRanges(book);
   return ranges[Math.min(count, ranges.length) - 1].endPage;
 }
 
-/** 페이지 범위에 걸치는 챕터들과, 각 챕터를 얼마나 덮는지 */
+/** 입력 중인 챕터 목록에서 afterPage 다음부터 읽을 페이지 수 (형식이 덜 채워졌으면 0) */
+function inputPagesAfter(chapters, lastPage, afterPage) {
+  const ok = chapters.length && Number.isInteger(lastPage) && chapters.every((c, i) => Number.isInteger(c.startPage)
+    && (i === 0 || c.startPage > chapters[i - 1].startPage)) && lastPage >= chapters.at(-1).startPage;
+  if (!ok) return 0;
+  const book = { chapters, lastPage };
+  const from = Number.isInteger(afterPage) ? afterPage : bookFirstPage(book) - 1;
+  return Math.max(0, bookTotalPages(book) - pageToUnits(book, from));
+}
+
+/** 페이지 범위에 걸치는 챕터들과, 각 챕터를 얼마나 덮는지 (제외한 챕터는 빼고) */
 function chaptersInPageRange(book, startPage, endPage) {
-  return getChapterRanges(book)
+  return includedChapterRanges(book)
     .filter((ch) => ch.endPage >= startPage && ch.startPage <= endPage)
     .map((ch) => ({
       ...ch,
@@ -538,7 +570,7 @@ function getBases(goal) {
 /** 기준별 전체 단위 수 N */
 function getTotalUnits(goal, basis) {
   if (basis === 'page') return bookTotalPages(goal.book);
-  if (basis === 'chapter') return goal.book.chapters.length;
+  if (basis === 'chapter') return includedChapterRanges(goal.book).length;
   if (basis === 'bible') return bibleTotalChapters(goal.bible);
   if (basis === 'custom') return goal.custom.total;
   return goal.lecture.titles.length;
@@ -602,7 +634,7 @@ function createBookGoal({ title, startDate, dueDate, restWeekdays = [], restDate
     createdAt: now,
     updatedAt: now,
     book: {
-      chapters: chapters.map((c) => ({ name: c.name.trim(), startPage: Number(c.startPage) })),
+      chapters: chapters.map((c) => ({ name: c.name.trim(), startPage: Number(c.startPage), ...(c.skip ? { skip: true } : {}) })),
       lastPage: Number(lastPage),
     },
     progress: { current: 0, history: [] },
@@ -852,6 +884,7 @@ function validateBookStructure(input) {
       errors.push(`${label}: ${t('시작 페이지가 마지막 페이지({last})보다 큽니다.', { last })}`);
     }
   });
+  if (chapters.every((ch) => ch.skip)) errors.push(t('읽을 챕터를 한 개 이상 남겨 두세요. (모두 제외할 수는 없어요)'));
   return errors;
 }
 
@@ -950,15 +983,15 @@ function describeCustomRange(goal, from, to) {
 }
 
 /** 책 구성(챕터·마지막 페이지)을 같은 형식의 문자열로 (비교용) */
-function bookSignature(chapters, lastPage) {
+function bookSignature(chapters, lastPage, withSkip = false) {
   return JSON.stringify({
-    c: chapters.map((c) => [String(c.name).trim(), Number(c.startPage)]),
+    c: chapters.map((c) => (withSkip && c.skip ? [String(c.name).trim(), Number(c.startPage), 1] : [String(c.name).trim(), Number(c.startPage)])),
     l: Number(lastPage),
   });
 }
 
 function isBookStructureChanged(goal, input) {
-  return bookSignature(goal.book.chapters, goal.book.lastPage) !== bookSignature(input.chapters, input.lastPage);
+  return bookSignature(goal.book.chapters, goal.book.lastPage, true) !== bookSignature(input.chapters, input.lastPage, true);
 }
 
 /** 계획에 영향을 주는 값(날짜·쉬는 요일·챕터·강의 목록)이 바뀌었는지 */
@@ -1008,7 +1041,7 @@ function applyGoalEdit(goal, input, today = todayStr()) {
   goal.extraDates = normalizeExtraDates(input.extraDates);
   if (goal.type === 'book') {
     goal.book = {
-      chapters: input.chapters.map((c) => ({ name: c.name.trim(), startPage: Number(c.startPage) })),
+      chapters: input.chapters.map((c) => ({ name: c.name.trim(), startPage: Number(c.startPage), ...(c.skip ? { skip: true } : {}) })),
       lastPage: Number(input.lastPage),
     };
     if (input.author && input.author.trim()) goal.book.author = input.author.trim();
@@ -1218,7 +1251,7 @@ function describeUnitsRange(goal, basis, from, to) {
     return a === b ? `p.${a}` : `p.${a}~${b}`;
   }
   if (basis === 'chapter') {
-    return getChapterRanges(goal.book).slice(from, to).map((c) => c.name).join(', ');
+    return includedChapterRanges(goal.book).slice(from, to).map((c) => c.name).join(', ');
   }
   if (basis === 'bible') return describeBibleRange(goal.bible, from, to);
   if (basis === 'custom') return describeCustomRange(goal, from, to);
@@ -1945,7 +1978,9 @@ function checkGoalShape(goal, index) {
     const b = goal.book;
     const chaptersOk = b && Array.isArray(b.chapters) && b.chapters.length > 0 && Number.isInteger(b.lastPage)
       && b.chapters.every((c, i) => c && typeof c.name === 'string' && Number.isInteger(c.startPage) && c.startPage >= 1
-        && c.startPage <= b.lastPage && (i === 0 || c.startPage > b.chapters[i - 1].startPage));
+        && c.startPage <= b.lastPage && (i === 0 || c.startPage > b.chapters[i - 1].startPage)
+        && (c.skip === undefined || c.skip === true))
+      && b.chapters.some((c) => !c.skip);
     if (!chaptersOk) return fail('챕터 정보가 올바르지 않습니다.');
   } else if (goal.type === 'bible') {
     const books = goal.bible && goal.bible.books;
@@ -2287,6 +2322,20 @@ function runPlanSelfTests() {
   check('그룹: 적용하면 같아지고 날짜는 유지', !isGroupItemChanged(mine, shared2) && mine.dueDate === '2026-10-20' && mine.groupItemId === 'item1');
   check('그룹: 형식 검사', checkGoalShape(mine, 0) === null && isValidShareContent('book', shared.content)
     && isValidShareContent('custom', goalShareContent(cg)) && !isValidShareContent('lecture', { titles: [] }));
+
+  // 안 읽는 챕터 제외
+  const skipGoal = createBookGoal({ title: '주기도문', startDate: '2026-12-01', dueDate: '2026-12-10',
+    chapters: [{ name: '1장', startPage: 1 }, { name: '부록', startPage: 11, skip: true }, { name: '2장', startPage: 16 }, { name: '참고문헌', startPage: 21, skip: true }], lastPage: 22 });
+  check('제외 챕터: 읽을 페이지 수', getTotalUnits(skipGoal, 'page') === 15 && getTotalUnits(skipGoal, 'chapter') === 2);
+  check('제외 챕터: 페이지↔단위 변환', unitsToPage(skipGoal.book, 10) === 10 && unitsToPage(skipGoal.book, 11) === 16
+    && unitsToPage(skipGoal.book, 15) === 20 && pageToUnits(skipGoal.book, 13) === 10 && pageToUnits(skipGoal.book, 22) === 15);
+  check('제외 챕터: 계획 합계와 범위 설명', getActivePlan(skipGoal, 'page').to === 15
+    && !describeChaptersForPages(skipGoal.book, 1, 20).includes('부록') && checkGoalShape(skipGoal, 0) === null);
+  setProgress(skipGoal, 20, '2026-12-05');
+  check('제외 챕터: 2장 끝까지 읽으면 완료', getDoneUnits(skipGoal, 'page') === 15 && getDoneUnits(skipGoal, 'chapter') === 2);
+  check('제외 챕터: 모두 제외 금지', validateBookStructure({ chapters: [{ name: 'a', startPage: 1, skip: true }], lastPage: 5 }).length === 1
+    && inputPagesAfter(skipGoal.book.chapters, 22, 12) === 5);
+  check('제외 챕터: 바꾸면 계획 변경 감지', isPlanAffectingEdit(skipGoal, { ...goalToInput(skipGoal), chapters: goalToInput(skipGoal).chapters.map((c) => ({ ...c, skip: undefined })) }));
 
   // 그룹 공유 일정
   const schSrc = createBookGoal({ title: '책', startDate: '2026-10-01', dueDate: '2026-10-31', restWeekdays: [0], restDates: [{ date: '2026-10-09', label: '한글날' }],
@@ -4488,6 +4537,8 @@ function renderChapterEditorHtml(lastPage) {
         <span class="ch-bulk-count" id="ch-bulk-count"></span>
         <button type="button" class="btn btn-small btn-outline" data-ch-bulk="up">${t('↑ 위로')}</button>
         <button type="button" class="btn btn-small btn-outline" data-ch-bulk="down">${t('↓ 아래로')}</button>
+        <button type="button" class="btn btn-small btn-outline" data-ch-bulk="skip">${t('안 읽음으로')}</button>
+        <button type="button" class="btn btn-small btn-outline" data-ch-bulk="unskip">${t('다시 읽기로')}</button>
         <button type="button" class="btn btn-small btn-danger-outline" data-ch-bulk="delete">${t('선택 삭제')}</button>
         <button type="button" class="link-btn" data-ch-bulk="clear">${t('선택 해제')}</button>
       </div>
@@ -4510,11 +4561,12 @@ function renderChapterEditorHtml(lastPage) {
 /** 챕터 행 채우기. locked면 읽기 전용 (필독서) */
 function fillChapterEditor(chapters, locked = false) {
   const list = chapters && chapters.length ? chapters : [{ name: '', startPage: '' }];
-  list.forEach((ch) => addChapterRow({ name: ch.name, startPage: Number.isFinite(Number(ch.startPage)) && ch.startPage !== '' ? ch.startPage : '' }));
+  list.forEach((ch) => addChapterRow({ name: ch.name, startPage: Number.isFinite(Number(ch.startPage)) && ch.startPage !== '' ? ch.startPage : '', skip: !!ch.skip }));
   if (locked) {
     document.querySelectorAll('#chapter-rows input, #f-last-page').forEach((el) => { el.readOnly = true; });
     document.getElementById('add-chapter').hidden = true;
     document.querySelectorAll('.ch-del, .ch-insert, .drag-handle, .toc-tools, .ch-sel').forEach((el) => { el.hidden = true; });
+    document.querySelectorAll('.ch-skip').forEach((el) => { el.disabled = true; });
     document.getElementById('chapter-rows').classList.add('is-locked');
   }
 }
@@ -4532,6 +4584,11 @@ function bindChapterEditor(container, onChange) {
       const tr = addChapterRow({ name: '', startPage: '' }, e.target.closest('tr'));
       onChange();
       tr.querySelector('.ch-name').focus();
+    }
+    if (e.target.classList.contains('ch-skip') && !e.target.disabled) {
+      const tr = e.target.closest('tr');
+      setChapterRowSkip(tr, !tr.classList.contains('is-skip'));
+      onChange();
     }
     if (e.target.classList.contains('ch-del')) {
       const rows = container.querySelectorAll('#chapter-rows tr');
@@ -4595,7 +4652,9 @@ function runChapterBulk(container, action, onChange) {
     return;
   }
   if (!picked.length) return;
-  if (action === 'delete') {
+  if (action === 'skip' || action === 'unskip') {
+    picked.forEach((tr) => setChapterRowSkip(tr, action === 'skip'));
+  } else if (action === 'delete') {
     if (!confirm(t('선택한 챕터 {n}개를 지울까요?', { n: picked.length }))) return;
     picked.forEach((tr) => tr.remove());
     if (!tbody.querySelector('tr')) addChapterRow({ name: '', startPage: '' });
@@ -5194,6 +5253,7 @@ function readChapterEditor() {
     chapters: rows.map((tr) => ({
       name: tr.querySelector('.ch-name').value,
       startPage: tr.querySelector('.ch-start').value === '' ? NaN : Number(tr.querySelector('.ch-start').value),
+      ...(tr.classList.contains('is-skip') ? { skip: true } : {}),
     })),
     lastPage: last === '' ? NaN : Number(last),
   };
@@ -5213,9 +5273,13 @@ function refreshChapterEditor() {
     tr.querySelector('.ch-del').disabled = rows.length === 1;
   });
   const first = chapters[0] && chapters[0].startPage;
+  const skipped = chapters.filter((c) => c.skip).length;
+  const readPages = inputPagesAfter(chapters, lastPage, null);
   document.getElementById('f-book-summary').textContent =
     Number.isInteger(first) && Number.isInteger(lastPage) && lastPage >= first
-      ? t('{pages}페이지 · {n}개 챕터', { pages: lastPage - first + 1, n: chapters.length })
+      ? (skipped
+        ? t('읽을 {pages}페이지 · {n}개 챕터 (제외 {k}개)', { pages: readPages || '-', n: chapters.length - skipped, k: skipped })
+        : t('{pages}페이지 · {n}개 챕터', { pages: lastPage - first + 1, n: chapters.length }))
       : '-';
 }
 
@@ -5230,14 +5294,25 @@ function addChapterRow(ch, before = null) {
     <td class="col-page"><input type="number" min="1" class="input input-num ch-start" value="${escapeHtml(ch.startPage)}"></td>
     <td class="col-page ch-end muted">-</td>
     <td class="col-del">
+      <button type="button" class="ch-skip" aria-pressed="false" title="${t('이 챕터는 안 읽기 (계획에서 빼기)')}">${t('제외')}</button>
       <button type="button" class="btn-icon ch-insert" title="${t('이 위에 챕터 추가')}">+</button>
       <button type="button" class="btn-icon ch-del" title="${t('행 삭제')}">×</button>
     </td>
   `;
+  if (ch.skip) setChapterRowSkip(tr, true);
   const tbody = document.getElementById('chapter-rows');
   if (before) tbody.insertBefore(tr, before);
   else tbody.appendChild(tr);
   return tr;
+}
+
+/** 챕터 행을 "안 읽음(제외)"으로 표시하거나 되돌린다 */
+function setChapterRowSkip(tr, skip) {
+  tr.classList.toggle('is-skip', skip);
+  const btn = tr.querySelector('.ch-skip');
+  btn.setAttribute('aria-pressed', String(skip));
+  btn.textContent = skip ? t('제외됨') : t('제외');
+  btn.title = skip ? t('다시 읽기로 (계획에 넣기)') : t('이 챕터는 안 읽기 (계획에서 빼기)');
 }
 
 /* ----- 쉬는 날짜 달력: 여러 날을 골라 한 번에 추가 ----- */
@@ -5531,7 +5606,7 @@ function updateFormView() {
     const firstPage = input.chapters[0] && input.chapters[0].startPage;
     const readFrom = Number.isInteger(input.readPage) ? input.readPage : (Number.isInteger(firstPage) ? firstPage - 1 : NaN);
     const remaining = isBook
-      ? (Number.isInteger(input.lastPage) && Number.isInteger(readFrom) ? input.lastPage - readFrom : 0)
+      ? (Number.isInteger(input.lastPage) && Number.isInteger(readFrom) ? inputPagesAfter(input.chapters, input.lastPage, readFrom) : 0)
       : isBible ? bibleChapters : isCustom ? customTotal : input.titles.length;
     const perDay = Number(document.getElementById('f-pace').value);
     const due = dueDateForPace(input.startDate, remaining, perDay, input.restWeekdays, input.restDates, input.extraDates);
@@ -5566,7 +5641,7 @@ function updateFormView() {
     const study = countStudyDays(input.startDate, input.dueDate, input.restWeekdays, input.restDates);
     const first = input.chapters[0] && input.chapters[0].startPage;
     const total = isBook
-      ? (Number.isInteger(first) && Number.isInteger(input.lastPage) ? input.lastPage - first + 1 : 0)
+      ? (Number.isInteger(first) && Number.isInteger(input.lastPage) ? inputPagesAfter(input.chapters, input.lastPage, null) : 0)
       : isBible ? bibleChapters : isCustom ? customTotal : input.titles.length;
     if (study > 0 && total > 0) {
       const avg = total / study;
@@ -5585,7 +5660,7 @@ function updateFormView() {
     const read = input.readPage;
     if (read === null) readHint.textContent = t('비워 두면 처음부터 읽는 것으로 계획합니다.');
     else if (Number.isInteger(first) && Number.isInteger(input.lastPage) && read >= first && read <= input.lastPage) {
-      readHint.textContent = t('p.{p}까지 읽음 → 남은 {n}페이지를 나눕니다.', { p: read, n: input.lastPage - read });
+      readHint.textContent = t('p.{p}까지 읽음 → 남은 {n}페이지를 나눕니다.', { p: read, n: inputPagesAfter(input.chapters, input.lastPage, read) });
     } else readHint.textContent = t('첫 챕터 시작 페이지와 마지막 페이지 사이로 입력하세요.');
   }
   const lecMinutes = (input.durations || []).reduce((a, m) => a + (m || 0), 0);
@@ -5621,7 +5696,7 @@ function updateFormSummary(input, info) {
   const first = input.chapters[0] && input.chapters[0].startPage;
   const readFrom = isBook && Number.isInteger(input.readPage) ? input.readPage + 1 : first;
   const total = isBook
-    ? (Number.isInteger(readFrom) && Number.isInteger(input.lastPage) ? input.lastPage - readFrom + 1 : 0)
+    ? (Number.isInteger(readFrom) && Number.isInteger(input.lastPage) ? inputPagesAfter(input.chapters, input.lastPage, readFrom - 1) : 0)
     : isBible ? bibleChapters : isCustom ? customTotal : input.titles.length;
   let perDay = 0;
   if (study > 0 && total > 0) {
@@ -6004,7 +6079,7 @@ function renderChapterProgressSelect(goal) {
   return `
     <select id="progress-chapter-select" class="record-input record-chapter" aria-label="${t('완료한 챕터')}">
       <option value="0" ${doneCount === 0 ? 'selected' : ''}>${t('없음')}</option>
-      ${getChapterRanges(goal.book).map((c, i) => `
+      ${includedChapterRanges(goal.book).map((c, i) => `
         <option value="${i + 1}" ${doneCount === i + 1 ? 'selected' : ''}>${escapeHtml(c.name)} (~p.${c.endPage})</option>`).join('')}
     </select>`;
 }
@@ -6261,7 +6336,7 @@ function describeRowContent(goal, basis, row) {
   }
   if (basis === 'bible') return `<strong>${escapeHtml(describeBibleRange(goal.bible, from, to))}</strong>`;
   if (basis === 'chapter') {
-    return getChapterRanges(goal.book).slice(from, to)
+    return includedChapterRanges(goal.book).slice(from, to)
       .map((c) => `<div>${escapeHtml(c.name)} <span class="muted">(p.${Number(c.startPage)}~${Number(c.endPage)})</span></div>`)
       .join('');
   }
@@ -6498,7 +6573,7 @@ function describeCellContent(goal, basis, row) {
       <span class="cell-sub">${formatAmount(row.amount, 'bible')}${row.weight > 1 ? ` · ${t('여유 ×{w}', { w: row.weight })}` : ''}${row.isFixed ? ` · ${t('직접')}` : ''}</span>`;
   }
   const items = basis === 'chapter'
-    ? getChapterRanges(goal.book).slice(from, to).map((c) => escapeHtml(c.name))
+    ? includedChapterRanges(goal.book).slice(from, to).map((c) => escapeHtml(c.name))
     : basis === 'custom'
     ? goal.custom.items.slice(from, to).map((name) => escapeHtml(name))
     : goal.lecture.titles.slice(from, to).map((title, i) => `<strong>${lectureLabel(from + i + 1)}</strong> ${escapeHtml(title)}`);
@@ -8229,7 +8304,7 @@ function exportRowParts(goal, basis, row) {
     return { main: a === b ? `p.${a}` : `p.${a}~${b}`, sub: describeChaptersForPages(goal.book, a, b), amt, short };
   }
   if (basis === 'chapter') {
-    const chs = getChapterRanges(goal.book).slice(from, to);
+    const chs = includedChapterRanges(goal.book).slice(from, to);
     const names = chs.length > 2 ? `${chs[0].name} ~ ${chs.at(-1).name}` : chs.map((c) => c.name).join(', ');
     return { main: names, sub: chs.length ? `p.${chs[0].startPage}~${chs.at(-1).endPage}` : '', amt, short };
   }
@@ -8804,7 +8879,7 @@ const groupState = {
 function goalShareContent(goal) {
   const v = goalToInput(goal);
   if (goal.type === 'book') {
-    return { author: v.author, chapters: v.chapters.map((c) => ({ name: c.name, startPage: Number(c.startPage) })), lastPage: v.lastPage };
+    return { author: v.author, chapters: v.chapters.map((c) => ({ name: c.name, startPage: Number(c.startPage), ...(c.skip ? { skip: true } : {}) })), lastPage: v.lastPage };
   }
   if (goal.type === 'bible') return { bibleStart: v.bibleStart, bibleEnd: v.bibleEnd };
   if (goal.type === 'custom') return { customUnit: v.customUnit, customTotal: v.customTotal, customItems: v.customItems };
@@ -10016,6 +10091,14 @@ const EN = {
   '(행사·일정 등으로 빠지는 특정 날짜)': "(specific dates you'll miss, e.g. for events)",
   '쉬는 날짜': 'Rest date',
   '메모 (예: 수련회)': 'Note (e.g. retreat)',
+  '안 읽음으로': 'Mark as skip',
+  '다시 읽기로': 'Read again',
+  '제외': 'Skip',
+  '제외됨': 'Skipped',
+  '이 챕터는 안 읽기 (계획에서 빼기)': 'Don’t read this chapter (leave it out of the plan)',
+  '다시 읽기로 (계획에 넣기)': 'Read it again (put it back in the plan)',
+  '읽을 {pages}페이지 · {n}개 챕터 (제외 {k}개)': (p) => `${p.pages} pages to read · ${p.n} chapters (${p.k} skipped)`,
+  '읽을 챕터를 한 개 이상 남겨 두세요. (모두 제외할 수는 없어요)': 'Keep at least one chapter to read. (You can’t skip them all.)',
   '관리자가 정한 일정으로 채웠어요. 내 사정에 맞게 바꿔도 돼요.': 'Filled in with the admin’s schedule. Feel free to change it to fit you.',
   '그룹 관리자가 일정을 바꿨어요 (마감 {due}). 내 계획에 반영할까요?': (p) => `The group admin changed the schedule (due ${p.due}). Apply it to your plan?`,
   '그대로 두기': 'Keep mine',
