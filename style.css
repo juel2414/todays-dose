@@ -2680,3 +2680,8 @@ tr.is-today .check-mark { color: #fff; }
 .rd-cal-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
 .rd-cal-foot .small { font-size: 12px; line-height: 1.4; }
 @media (prefers-reduced-motion: reduce) { .rd-cal { animation: none; } }
+
+/* 그룹 공유 일정 */
+.gf-schedule-hint { flex-basis: 100%; color: var(--primary); }
+.notice-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.notice-row .notice-actions .btn-outline { background: transparent; border-color: var(--primary-ink); color: var(--primary-ink); }

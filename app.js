@@ -1738,7 +1738,7 @@ async function adminLoadGroups() {
   const [groups, members, items] = await Promise.all([
     sb.from(GROUPS_TABLE).select('id, name, leader_id, invite_code, created_at').order('created_at'),
     sb.from(GROUP_MEMBERS_TABLE).select('group_id, user_id, joined_at').order('joined_at'),
-    sb.from(GROUP_ITEMS_TABLE).select('id, group_id, type, title, content, cover_url, source_goal_id, updated_at').order('created_at'),
+    sb.from(GROUP_ITEMS_TABLE).select('id, group_id, type, title, content, cover_url, source_goal_id, schedule, updated_at').order('created_at'),
   ]);
   for (const res of [groups, members, items]) if (res.error) throw res.error;
   adminState.groups = groups.data;
@@ -1922,7 +1922,8 @@ function checkGoalShape(goal, index) {
     return fail('필독서 연결 정보가 올바르지 않습니다.');
   }
   if ((goal.groupId !== undefined && (typeof goal.groupId !== 'string' || !/^[\w-]{1,64}$/.test(goal.groupId)))
-    || (goal.groupItemId !== undefined && (typeof goal.groupItemId !== 'string' || !/^[\w-]{1,64}$/.test(goal.groupItemId)))) {
+    || (goal.groupItemId !== undefined && (typeof goal.groupItemId !== 'string' || !/^[\w-]{1,64}$/.test(goal.groupItemId)))
+    || (goal.groupScheduleSeen !== undefined && (typeof goal.groupScheduleSeen !== 'string' || !/^[\w-]{1,64}$/.test(goal.groupScheduleSeen)))) {
     return fail('그룹 연결 정보가 올바르지 않습니다.');
   }
   if (goal.coverUrl !== undefined && (typeof goal.coverUrl !== 'string' || !/^https:\/\/\S{1,500}$/.test(goal.coverUrl))) {
@@ -2286,6 +2287,23 @@ function runPlanSelfTests() {
   check('그룹: 적용하면 같아지고 날짜는 유지', !isGroupItemChanged(mine, shared2) && mine.dueDate === '2026-10-20' && mine.groupItemId === 'item1');
   check('그룹: 형식 검사', checkGoalShape(mine, 0) === null && isValidShareContent('book', shared.content)
     && isValidShareContent('custom', goalShareContent(cg)) && !isValidShareContent('lecture', { titles: [] }));
+
+  // 그룹 공유 일정
+  const schSrc = createBookGoal({ title: '책', startDate: '2026-10-01', dueDate: '2026-10-31', restWeekdays: [0], restDates: [{ date: '2026-10-09', label: '한글날' }],
+    chapters: [{ name: '1장', startPage: 1 }], lastPage: 50 });
+  const sch = goalShareSchedule(schSrc);
+  const schItem = { ...shared, id: 'item2', schedule: sch };
+  check('그룹 일정: 형식 검사', isValidSchedule(sch) && !isValidSchedule({ ...sch, dueDate: 'x' }));
+  check('그룹 일정: 지난 시작일은 오늘부터', scheduleForNewPlan(sch, '2026-10-05').startDate === '2026-10-05' && scheduleForNewPlan(sch, '2026-09-20').startDate === '2026-10-01');
+  const schMine = linkGoalToGroupItem(createGoalFromInput({ ...goalToInput(schSrc), ...scheduleForNewPlan(sch, '2026-10-03') }), schItem);
+  check('그룹 일정: 같은 일정이면 안내 없음', !isGroupScheduleChanged(schMine, schItem));
+  const schItem2 = { ...schItem, schedule: { ...sch, dueDate: '2026-11-15' } };
+  check('그룹 일정: 관리자가 바꾸면 안내', isGroupScheduleChanged(schMine, schItem2));
+  applyGoalEdit(schMine, inputFromGroupSchedule(schMine, schItem2), '2026-10-03');
+  check('그룹 일정: 반영하면 안내 사라지고 시작일 유지', !isGroupScheduleChanged(schMine, schItem2) && schMine.startDate === '2026-10-03' && schMine.dueDate === '2026-11-15');
+  const schItem3 = { ...schItem, schedule: { ...sch, restWeekdays: [0, 6] } };
+  schMine.groupScheduleSeen = scheduleKey(schItem3.schedule);
+  check('그룹 일정: 그대로 두기 후 안내 없음', !isGroupScheduleChanged(schMine, schItem3) && checkGoalShape(schMine, 0) === null);
 
   // 예전 필독서 계획 → 그룹 공유 목표 연결
   const legacy = createBookGoal({ ...goalToInput(src), startDate: '2026-10-01', dueDate: '2026-10-09', requiredBookId: 'oldbook' });
@@ -2677,7 +2695,7 @@ function renderGoalTypeTag(goal) {
 function isGoalSourceChanged(goal) {
   const book = libraryBookForGoal(goal);
   const item = groupItemForGoal(goal);
-  return !!((book && isRequiredBookChanged(goal, book)) || (item && isGroupItemChanged(goal, item)));
+  return !!((book && isRequiredBookChanged(goal, book)) || (item && (isGroupItemChanged(goal, item) || isGroupScheduleChanged(goal, item))));
 }
 
 /** 손글씨 응원 (D-day 기준): 오늘·내일 끝, 일주일 안이면 끝, 아니면 없음 */
@@ -3985,7 +4003,9 @@ function renderGoalForm(root, goal, bookId = null, groupItemId = null) {
   if (bookId) {
     Object.assign(v, { title: requiredBook.title, author: requiredBook.author || '', chapters: requiredBook.chapters, lastPage: requiredBook.lastPage });
   }
-  if (groupItemId && !langDraft) Object.assign(v, { title: groupItem.title }, groupItem.content);
+  if (groupItemId && !langDraft) Object.assign(v, { title: groupItem.title }, groupItem.content, groupItem.schedule ? scheduleForNewPlan(groupItem.schedule) : {});
+  const scheduleHint = groupItemId && groupItem.schedule
+    ? `<span class="gf-hint gf-schedule-hint">${t('관리자가 정한 일정으로 채웠어요. 내 사정에 맞게 바꿔도 돼요.')}</span>` : '';
 
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
   const submitKey = isMac ? '⌘↵' : 'Ctrl+↵';
@@ -4060,6 +4080,7 @@ function renderGoalForm(root, goal, bookId = null, groupItemId = null) {
               <input id="f-start" type="date" class="gf-input gf-date" data-nav value="${escapeHtml(v.startDate)}" aria-label="${t('시작일')}">
               <span>~</span>
               <input id="f-due" type="date" class="gf-input gf-date" data-nav value="${escapeHtml(v.dueDate)}" aria-label="${t('마감일')}">
+              ${scheduleHint}
               ${isEdit ? '' : `
               <span class="muted">${t('또는')}</span>
               <span class="gf-pace" id="pace-box">
@@ -5705,7 +5726,10 @@ function submitGoalForm(goal, requiredBookId = null, groupItemId = null) {
   } else {
     const created = createGoalFromInput(input, requiredBookId);
     const groupItem = groupItemId ? groupItems.find((i) => i.id === groupItemId) : null;
-    if (groupItem) linkGoalToGroupItem(created, groupItem);
+    if (groupItem) {
+      linkGoalToGroupItem(created, groupItem);
+      if (groupItem.schedule) created.groupScheduleSeen = scheduleKey(groupItem.schedule);
+    }
     applyGfCover(created);
     appData.goals.push(created);
     commit();
@@ -6641,6 +6665,21 @@ function bindDetailEvents(container, goal) {
     const resetBtn = e.target.closest('[data-reset-date]');
     if (resetBtn && detailState.adjust) {
       detailState.adjust.edits[resetBtn.dataset.resetDate] = '';
+      rerenderDetail(goal);
+      return;
+    }
+    if (action === 'sync-group-schedule') {
+      const item = groupItemForGoal(goal);
+      if (item && item.schedule) openPreview(goal, { kind: 'edit', input: inputFromGroupSchedule(goal, item) });
+      rerenderDetail(goal);
+      return;
+    }
+    if (action === 'keep-group-schedule') {
+      const item = groupItemForGoal(goal);
+      if (item && item.schedule) {
+        goal.groupScheduleSeen = scheduleKey(item.schedule);
+        commit();
+      }
       rerenderDetail(goal);
       return;
     }
@@ -8785,6 +8824,70 @@ function shareSignature(title, content) {
   return canonicalJson({ title: String(title).trim(), ...content });
 }
 
+/* ----- 공유 일정 (관리자가 정한 기간·쉬는 날·여유 있는 날) ----- */
+
+/** 목표의 일정만: { startDate, dueDate, restWeekdays, restDates, extraDates } */
+function goalShareSchedule(goal) {
+  const v = goalToInput(goal);
+  return {
+    startDate: v.startDate,
+    dueDate: v.dueDate,
+    restWeekdays: [...v.restWeekdays].sort(),
+    restDates: v.restDates.map((x) => ({ date: x.date, label: x.label || '' })),
+    extraDates: v.extraDates.map((x) => ({ date: x.date, weight: x.weight })),
+  };
+}
+
+function isValidSchedule(x) {
+  return !!x && typeof x === 'object' && isValidDateStr(x.startDate) && isValidDateStr(x.dueDate)
+    && Array.isArray(x.restWeekdays) && x.restWeekdays.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    && Array.isArray(x.restDates) && x.restDates.every((r) => r && isValidDateStr(r.date) && typeof r.label === 'string')
+    && Array.isArray(x.extraDates) && x.extraDates.every((r) => r && isValidDateStr(r.date) && EXTRA_WEIGHTS.includes(r.weight));
+}
+
+/** 일정 비교용 짧은 표시 (메모·시작일 제외: 멤버는 늦게 시작할 수 있다) */
+function scheduleKey(x) {
+  const str = canonicalJson({
+    dueDate: x.dueDate,
+    restWeekdays: [...x.restWeekdays].sort(),
+    restDates: restDateList(x.restDates),
+    extraDates: normalizeExtraDates(x.extraDates).map((r) => `${r.date}*${r.weight}`),
+  });
+  let h = 0;
+  for (let i = 0; i < str.length; i += 1) h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
+  return `s${(h >>> 0).toString(36)}${str.length.toString(36)}`;
+}
+
+/** 관리자가 공유한 일정이 내 계획과 다르고, 아직 "그대로 두기"를 누르지 않았는지 */
+function isGroupScheduleChanged(goal, item) {
+  if (!item || !item.schedule) return false;
+  const key = scheduleKey(item.schedule);
+  return key !== scheduleKey(goalShareSchedule(goal)) && goal.groupScheduleSeen !== key;
+}
+
+/** 관리자 일정을 반영한 수정 입력 (시작일·내용은 그대로) */
+function inputFromGroupSchedule(goal, item) {
+  const sch = item.schedule;
+  return {
+    ...goalToInput(goal),
+    dueDate: sch.dueDate,
+    restWeekdays: [...sch.restWeekdays],
+    restDates: sch.restDates.map((x) => ({ ...x })),
+    extraDates: sch.extraDates.map((x) => ({ ...x })),
+  };
+}
+
+/** 새 계획에 미리 채울 일정: 시작일이 지났으면 오늘부터 */
+function scheduleForNewPlan(sch, today = todayStr()) {
+  return {
+    startDate: diffDays(today, sch.startDate) >= 0 ? sch.startDate : today,
+    dueDate: sch.dueDate,
+    restWeekdays: [...sch.restWeekdays],
+    restDates: sch.restDates.map((x) => ({ ...x })),
+    extraDates: sch.extraDates.map((x) => ({ ...x })),
+  };
+}
+
 /** 관리자가 공유 내용을 바꿔서 내 목표와 달라졌는지 */
 function isGroupItemChanged(goal, item) {
   return goal.type !== item.type || shareSignature(goal.title, goalShareContent(goal)) !== shareSignature(item.title, item.content);
@@ -8815,13 +8918,14 @@ function groupItemSource(item) {
     return book ? { type: 'book', title: book.title, content: libraryBookShareContent(book), coverUrl: book.coverUrl || null } : null;
   }
   const goal = id ? getGoal(id) : null;
-  return goal ? { type: goal.type, title: goal.title, content: goalShareContent(goal), coverUrl: getCoverUrl(goal) } : null;
+  return goal ? { type: goal.type, title: goal.title, content: goalShareContent(goal), coverUrl: getCoverUrl(goal), schedule: goalShareSchedule(goal) } : null;
 }
 
 /** 원본이 공유한 뒤에 바뀌었는지 (내 목표·도서관 책 공통) */
 function isGroupItemSourceChanged(item) {
   const src = groupItemSource(item);
-  return !!src && (src.type !== item.type || shareSignature(src.title, src.content) !== shareSignature(item.title, item.content));
+  return !!src && (src.type !== item.type || shareSignature(src.title, src.content) !== shareSignature(item.title, item.content)
+    || (!!src.schedule && (!item.schedule || canonicalJson(src.schedule) !== canonicalJson(item.schedule))));
 }
 
 /** 공유 내용 최신본을 반영한 수정 입력 (기간·쉬는 날은 그대로) */
@@ -8957,6 +9061,7 @@ function rowToGroupItem(row) {
     content: row.content,
     coverUrl: row.cover_url || null,
     sourceGoalId: row.source_goal_id || null,
+    schedule: isValidSchedule(row.schedule) ? row.schedule : null,
     updatedAt: row.updated_at,
   };
 }
@@ -8980,7 +9085,7 @@ async function loadGroups() {
     return;
   }
   const items = await sb.from(GROUP_ITEMS_TABLE)
-    .select('id, group_id, type, title, content, cover_url, source_goal_id, updated_at')
+    .select('id, group_id, type, title, content, cover_url, source_goal_id, schedule, updated_at')
     .in('group_id', myGroups.map((g) => g.id)).order('created_at');
   if (items.error) throw items.error;
   groupItems = items.data.map(rowToGroupItem).filter((i) => isValidShareContent(i.type, i.content));
@@ -9222,7 +9327,7 @@ function renderMemberGroup(group) {
         <div class="received-side">
           ${goal ? `<span class="received-pct"><b class="num-font">${s.percent}%</b> ${formatFraction(s.done, s.total, s.basis)}</span>
             <a class="btn btn-outline btn-tall" href="#/goal/${escapeHtml(goal.id)}">${t('내 계획 보기')}</a>`
-          : `<span class="hand-note hand-sm">${t('마감일만 정하면 돼요')}</span>
+          : `<span class="hand-note hand-sm">${item.schedule ? t('관리자 일정 ~ {due}', { due: formatShortDate(item.schedule.dueDate) }) : t('마감일만 정하면 돼요')}</span>
             <a class="btn btn-dark btn-lg" href="#/new/group/${escapeHtml(item.id)}">${t('계획 세우기')}</a>`}
         </div>
       </div>`;
@@ -9395,7 +9500,7 @@ function renderLeaderGroup(group) {
       </div>
       <div class="shared-item-actions">
         ${isGroupItemSourceChanged(it) ? `<button type="button" class="btn btn-small btn-outline" data-action="share-update" data-item="${escapeHtml(it.id)}"
-          title="${t('내 목표에서 바꾼 이름·내용을 멤버들에게 다시 공유합니다')}">${t('바뀐 내용 공유')}</button>` : ''}
+          title="${t('내 목표에서 바꾼 이름·내용·일정을 멤버들에게 다시 공유합니다')}">${t('바뀐 내용 공유')}</button>` : ''}
         <button type="button" class="link-btn text-danger small" data-action="share-delete" data-item="${escapeHtml(it.id)}">${t('공유 취소')}</button>
       </div>
     </div>`;
@@ -9475,7 +9580,7 @@ function renderLeaderGroup(group) {
 
     ${groupState.sharing ? `
     <div class="panel share-picker">
-      <p class="muted small">${t('내 목표의 이름과 내용(목차·목록·범위)만 공유되고, 날짜와 진도는 공유되지 않아요. 멤버는 각자 날짜를 정합니다.')}</p>
+      <p class="muted small">${t('내 목표의 이름·내용(목차·목록·범위)과 일정(기간·쉬는 날·여유 있는 날)이 공유돼요. 멤버가 계획을 세울 때 내 일정이 미리 채워지고, 각자 바꿀 수 있어요. 진도는 공유되지 않아요.')}</p>
       <div class="share-library share-mine">
         <h4>${t('내 목표에서 고르기')}</h4>
         ${shareable.length ? `
@@ -9635,7 +9740,7 @@ function bindGroupEvents(container, group) {
       await run(async () => {
         check(await sb.from(GROUP_ITEMS_TABLE).insert({
           group_id: group.id, type: src.type, title: src.title.trim(), content: src.content,
-          cover_url: src.coverUrl, source_goal_id: value,
+          cover_url: src.coverUrl, source_goal_id: value, schedule: src.schedule || null,
         }));
         groupState.sharing = false;
         await refreshGroups();
@@ -9644,10 +9749,11 @@ function bindGroupEvents(container, group) {
       const item = groupItems.find((i) => i.id === btn.dataset.item);
       const src = item && groupItemSource(item);
       if (!src) return;
-      if (!confirm(t('내 목표의 바뀐 이름·내용을 멤버들에게 다시 공유할까요?\n이미 계획을 세운 멤버에게는 "적용할까요?" 안내가 나타납니다.'))) return;
+      if (!confirm(t('내 목표의 바뀐 이름·내용·일정을 멤버들에게 다시 공유할까요?\n이미 계획을 세운 멤버에게는 "적용할까요?" 안내가 나타납니다.'))) return;
       await run(async () => {
         check(await sb.from(GROUP_ITEMS_TABLE).update({
-          type: src.type, title: src.title.trim(), content: src.content, cover_url: src.coverUrl, updated_at: new Date().toISOString(),
+          type: src.type, title: src.title.trim(), content: src.content, cover_url: src.coverUrl,
+          ...(src.schedule ? { schedule: src.schedule } : {}), updated_at: new Date().toISOString(),
         }).eq('id', item.id));
         await refreshGroups();
       });
@@ -9664,7 +9770,19 @@ function bindGroupEvents(container, group) {
 /** 상세 화면: 관리자가 공유 내용을 바꿨으면 적용 안내 */
 function renderGroupItemNotice(goal) {
   const item = groupItemForGoal(goal);
-  if (!item || !isGroupItemChanged(goal, item) || detailState.preview) return '';
+  if (!item || detailState.preview) return '';
+  if (!isGroupItemChanged(goal, item)) {
+    if (!isGroupScheduleChanged(goal, item)) return '';
+    const sch = item.schedule;
+    return `
+    <div class="notice notice-row">
+      <span>${t('그룹 관리자가 일정을 바꿨어요 (마감 {due}). 내 계획에 반영할까요?', { due: formatShortDate(sch.dueDate) })}</span>
+      <span class="notice-actions">
+        <button type="button" class="btn btn-small" data-action="sync-group-schedule">${t('반영 미리보기')}</button>
+        <button type="button" class="btn btn-small btn-outline" data-action="keep-group-schedule">${t('그대로 두기')}</button>
+      </span>
+    </div>`;
+  }
   return `
     <div class="notice notice-row">
       <span>${t('그룹 관리자가 공유 내용(이름·목차·목록)을 수정했습니다. 내 계획에 적용할까요?')}</span>
@@ -9898,6 +10016,11 @@ const EN = {
   '(행사·일정 등으로 빠지는 특정 날짜)': "(specific dates you'll miss, e.g. for events)",
   '쉬는 날짜': 'Rest date',
   '메모 (예: 수련회)': 'Note (e.g. retreat)',
+  '관리자가 정한 일정으로 채웠어요. 내 사정에 맞게 바꿔도 돼요.': 'Filled in with the admin’s schedule. Feel free to change it to fit you.',
+  '그룹 관리자가 일정을 바꿨어요 (마감 {due}). 내 계획에 반영할까요?': (p) => `The group admin changed the schedule (due ${p.due}). Apply it to your plan?`,
+  '그대로 두기': 'Keep mine',
+  '내 목표의 바뀐 이름·내용·일정을 멤버들에게 다시 공유할까요?\n이미 계획을 세운 멤버에게는 "적용할까요?" 안내가 나타납니다.': 'Share your goal’s updated name, content and schedule with members again?\nMembers who already made a plan will see an “Apply?” notice.',
+  '내 목표에서 바꾼 이름·내용·일정을 멤버들에게 다시 공유합니다': 'Shares the name, content and schedule you changed in your goal with members again',
   '달력에서 고르기': 'Pick on calendar',
   '+ {n}일 추가': (p) => `+ Add ${p.n} day${p.n > 1 ? 's' : ''}`,
   '쉬는 날로 추가됨': 'Added as a rest day',
@@ -10258,7 +10381,6 @@ const EN = {
   '관리자는 여기서 만든 계획의 진도만 볼 수 있어요. 개인 목표는 보이지 않습니다.': 'The admin can see progress only on plans made from these goals. Your personal goals stay private.',
   '아직 계획 없음': 'No plan yet',
   '계획 세운 멤버 {n}/{total}명': (p) => `${p.n}/${p.total} members planned`,
-  '내 목표에서 바꾼 이름·내용을 멤버들에게 다시 공유합니다': 'Share the name and contents you changed in your goal with members again',
   '바뀐 내용 공유': 'Share changes',
   '공유 취소': 'Unshare',
   '마지막 기록': 'Last update',
@@ -10273,7 +10395,8 @@ const EN = {
   '링크를 받은 사람은 로그인한 뒤 바로 참여할 수 있어요. 코드만 알려 줘도 [그룹 → 초대 코드로 참여]에서 들어올 수 있습니다.': 'Anyone with the link can join right after signing in. You can also share just the code — they enter it under [Groups → Join with an invite code].',
   '공유한 목표': 'Shared goals',
   '+ 내 목표 공유하기': '+ Share one of my goals',
-  '내 목표의 이름과 내용(목차·목록·범위)만 공유되고, 날짜와 진도는 공유되지 않아요. 멤버는 각자 날짜를 정합니다.': 'Only the name and contents (table of contents, list, range) are shared — not your dates or progress. Each member sets their own dates.',
+  '내 목표의 이름·내용(목차·목록·범위)과 일정(기간·쉬는 날·여유 있는 날)이 공유돼요. 멤버가 계획을 세울 때 내 일정이 미리 채워지고, 각자 바꿀 수 있어요. 진도는 공유되지 않아요.': 'Your goal’s name, contents (table of contents, list, range) and schedule (dates, rest days, extra days) are shared. Members start with your schedule filled in and can change it. Progress isn’t shared.',
+  '관리자 일정 ~ {due}': (p) => `Admin’s schedule · due ${p.due}`,
   '공유': 'Share',
   '공유할 목표가 없습니다. 먼저 <a href="#/new">새 목표</a>를 만들어 주세요. (그룹에서 받은 목표는 다시 공유할 수 없어요)': 'Nothing to share. Create a <a href="#/new">new goal</a> first. (Goals received from a group cannot be re-shared.)',
   '아직 공유한 목표가 없습니다. 내 목표를 공유하면 멤버들이 같은 내용으로 계획을 세울 수 있어요.': 'No shared goals yet. Share one of your goals so members can plan with the same contents.',
@@ -10286,7 +10409,6 @@ const EN = {
   "'{name}' 그룹을 삭제할까요?\n공유한 목표와 멤버 목록이 사라집니다. 멤버들이 이미 만든 계획은 각자에게 개인 목표로 남습니다.": (p) => `Delete the group '${p.name}'?\nShared goals and the member list will be removed. Plans members already made stay with them as personal goals.`,
   "'{name}' 그룹에서 나갈까요?\n이미 만든 계획은 개인 목표로 남고, 관리자는 더 이상 볼 수 없습니다.": (p) => `Leave the group '${p.name}'?\nPlans you made stay as personal goals, and the admin can no longer see them.`,
   '{name}님을 그룹에서 내보낼까요?\n그 멤버의 계획은 개인 목표로 남고, 더 이상 볼 수 없습니다.': (p) => `Remove ${p.name} from the group?\nTheir plans stay as personal goals, and you will no longer see them.`,
-  '내 목표의 바뀐 이름·내용을 멤버들에게 다시 공유할까요?\n이미 계획을 세운 멤버에게는 "적용할까요?" 안내가 나타납니다.': 'Share the updated name and contents with members?\nMembers who already planned will be asked whether to apply the changes.',
   "'{title}' 공유를 취소할까요?\n멤버들이 이미 만든 계획은 각자에게 개인 목표로 남지만, 관리자는 더 이상 진도를 볼 수 없습니다.": (p) => `Unshare '${p.title}'?\nPlans members already made stay as personal goals, but you will no longer see their progress.`,
   '그룹에서 공유된 목표': 'Shared in your groups',
   '그룹 관리자가 공유 내용(이름·목차·목록)을 수정했습니다. 내 계획에 적용할까요?': 'The group admin updated the shared contents (name, table of contents, list). Apply to your plan?',
