@@ -46,7 +46,7 @@ const HELP_TEXT = {
       member: [
         ['member-1-join', '그룹 들어가기', ['관리자가 보낸 초대 링크를 누르고 **참여하기**를 눌러요', '또는 그룹 화면에서 6자리 코드를 넣고 **참여하기**를 눌러요']],
         ['member-2-plan', '필독서·필수 시청 계획 세우기', ['대시보드 오른쪽 **그룹에서 받은 항목**에서 **계획 세우기**를 눌러요', '관리자가 정한 일정이 미리 채워져 있어요. 날짜는 바꿔도 되고, 제목과 목차는 잠겨 있어요']],
-        ['member-3-changed', '관리자가 내용을 바꿨을 때', ['안내 띠의 **적용 미리보기**로 바뀐 내용을 확인해요', '확인한 뒤 **적용**해요. 내 진도와 날짜는 그대로예요'], '관리자가 일정을 바꾸면 **반영 미리보기**나 **그대로 두기**를 고를 수 있어요. 관리자는 그룹 항목의 진도만 보고, 개인 목표는 보이지 않아요.'],
+        ['member-3-changed', '관리자가 내용을 바꿨을 때', ['안내 띠의 **적용 미리보기**로 바뀐 내용을 확인해요', '확인한 뒤 **적용**해요. 내 진도와 날짜는 그대로예요'], '관리자가 일정을 바꾸면 **반영 미리보기**나 **그대로 두기**를 고를 수 있어요. 그룹 항목의 진도는 관리자와 같은 그룹 사람들이 함께 보고, 개인 목표는 보이지 않아요.'],
       ],
       leader: [
         ['leader-1-create', '그룹 만들기', ['그룹 화면에서 그룹 이름을 입력해요', '**만들기**를 눌러요']],
@@ -100,7 +100,7 @@ const HELP_TEXT = {
       member: [
         ['member-1-join', 'Join a group', ['Tap the invite link from your admin, then tap **Join**', 'Or enter the 6-character code on the Groups screen and tap **Join**']],
         ['member-2-plan', 'Plan required reading or viewing', ['On the dashboard, find **From your groups** and tap **Make a plan**', 'Your admin’s schedule is already filled in. You can change the dates; the title and contents are locked']],
-        ['member-3-changed', 'When your admin updates an item', ['Tap **Preview changes** in the banner to see what changed', 'Tap **Apply** after checking. Your progress and dates stay the same'], 'If your admin changes the schedule, choose **Preview changes** or **Keep mine**. Admins only see progress on group items; your personal goals stay private.'],
+        ['member-3-changed', 'When your admin updates an item', ['Tap **Preview changes** in the banner to see what changed', 'Tap **Apply** after checking. Your progress and dates stay the same'], 'If your admin changes the schedule, choose **Preview changes** or **Keep mine**. Your admin and others in the group see progress on group items; your personal goals stay private.'],
       ],
       leader: [
         ['leader-1-create', 'Create a group', ['Enter a group name on the Groups screen', 'Tap **Create**']],

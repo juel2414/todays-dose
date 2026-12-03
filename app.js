@@ -8877,6 +8877,7 @@ async function onExportDialogChange(e) {
  *   관리자는 내 목표의 내용(책 목차·강의 목록 등, 날짜 제외)을 그룹에 공유하고,
  *   멤버는 그 내용으로 각자 날짜를 정해 계획한다.
  *   관리자는 공유한 목표로 만든 멤버 계획의 진도만 볼 수 있다 (서버 RLS: study_planner_leader_can_view).
+ *   멤버끼리는 study_planner_group_progress 함수로 그룹 목표의 진도만 서로 본다 (이메일·개인 목표 제외).
  * ========================================================================= */
 
 const GROUPS_TABLE = 'study_planner_groups';
@@ -8897,6 +8898,7 @@ const groupState = {
   error: null,
   members: [], // [{ user_id, name, email, joined_at }]
   memberGoals: [], // [{ userId, goal }]
+  peers: [], // 멤버 화면: [{ userId, name, isLeader, goal }] 같은 그룹 사람들의 그룹 목표
   sharing: false, // "내 목표 공유하기" 선택 상자 열림
   libQuery: '', // 관리자: 도서관 검색어
   goalQuery: '', // 공유할 내 목표 검색어
@@ -9359,7 +9361,7 @@ function renderJoinGroup(root, code) {
     if (info.is_member) { navigate(`#/group/${info.id}`); return; }
     renderMessageScreen(root, t("'{name}' 그룹에 참여할까요?", { name: escapeHtml(info.name) }), `
       <p class="muted">${t('관리자: {name}', { name: escapeHtml(info.leader_name) })}</p>
-      <p class="muted">${t('참여하면 관리자가 공유한 목표로 계획을 세울 수 있고, 관리자는 그 목표의 진도만 볼 수 있어요. 개인 목표는 보이지 않습니다.')}</p>
+      <p class="muted">${t('참여하면 관리자가 공유한 목표로 계획을 세울 수 있고, 그 목표의 진도는 관리자와 같은 그룹 사람들이 볼 수 있어요. 개인 목표는 보이지 않습니다.')}</p>
       <div class="join-actions">
         <button type="button" class="btn btn-primary" data-action="join">${t('참여하기')}</button>
         <a class="btn" href="#/">${t('취소')}</a>
@@ -9388,9 +9390,12 @@ function renderGroupPage(root, route) {
   const group = myGroups.find((g) => g.id === route.groupId);
   if (!group) { navigate('#/groups'); return; }
   if (groupState.groupId !== group.id) {
-    Object.assign(groupState, { groupId: group.id, loaded: false, error: null, members: [], memberGoals: [], sharing: false, itemId: null, tab: 'progress', filter: 'all', showAll: false, leaveAsk: false });
+    Object.assign(groupState, { groupId: group.id, loaded: false, error: null, members: [], memberGoals: [], peers: [], sharing: false, itemId: null, tab: 'progress', filter: 'all', showAll: false, leaveAsk: false });
   }
-  if (group.isLeader && !groupState.loaded && !groupState.loading && !groupState.error) loadGroupDetail(group.id);
+  if (!groupState.loaded && !groupState.loading && !groupState.error) {
+    if (group.isLeader) loadGroupDetail(group.id);
+    else loadGroupPeers(group.id);
+  }
 
   const body = route.userId && group.isLeader
     ? renderGroupMemberGoal(group, route.userId, route.goalId)
@@ -9673,7 +9678,14 @@ function renderMemberGroup(group) {
       <div class="groups-list-head"><h2>${t('받은 항목')}</h2><span class="num-font is-blue">${items.length}</span></div>
       ${items.length ? items.map(renderItem).join('') : `<div class="empty">${t('관리자가 아직 필독서나 필수 시청을 정하지 않았습니다.')}</div>`}
     </section>
-    <p class="muted small">${t('관리자는 여기서 만든 계획의 진도만 볼 수 있어요. 개인 목표는 보이지 않습니다.')}</p>`;
+    ${items.length ? `
+    <section class="panel members-panel peer-panel">
+      <div class="members-panel-head"><h3>${t('팀 진도')}</h3></div>
+      ${groupState.error ? `<div class="errors">${t('불러오지 못했습니다: {message}', { message: escapeHtml(groupState.error) })}</div>`
+        : !groupState.loaded ? `<p class="muted">${t('불러오는 중…')}</p>`
+        : items.map((item) => `${items.length > 1 ? `<h4 class="peer-item-title">${escapeHtml(item.title)}</h4>` : ''}${renderPeerProgress(item, today)}`).join('')}
+    </section>` : ''}
+    <p class="muted small">${t('같은 그룹 사람들은 여기서 만든 계획의 진도를 서로 볼 수 있어요. 개인 목표는 보이지 않습니다.')}</p>`;
 }
 
 /** 마지막 기록 날짜를 "오늘 · 어제 · n일 전"으로 */
@@ -9790,6 +9802,86 @@ function renderShareLibraryResults(books, query) {
 }
 
 /** 관리자 화면: 초대 코드 · 공유한 항목 · 멤버 진도 / 멤버 관리 */
+/** 멤버 진도 표 한 줄 (관리자 화면 · 멤버 화면 공용). href가 없으면 이름에 링크를 걸지 않는다 */
+function renderMemberProgressRow({ name, tag = '', goal, s, kind, today, href = null, own = false }) {
+  const avatar = `<span class="avatar">${memberInitial(name)}</span>`;
+  const label = `${avatar}${escapeHtml(name)}${tag ? `<span class="chip-leader">${escapeHtml(tag)}</span>` : ''}`;
+  const nameHtml = href ? `<a class="member-name member-link" href="${escapeHtml(href)}">${label}</a>` : `<span class="member-name">${label}</span>`;
+  if (!goal) {
+    return `
+      <div class="member-row${own ? ' is-own' : ''}">
+        ${nameHtml}
+        <span class="member-bar"><span class="bar"><span style="width:0"></span></span><span class="num-font pct">0%</span></span>
+        <span class="mono">—</span>
+        <span><span class="pill-outline">${t('계획 없음')}</span></span>
+        <span class="muted small">—</span>
+      </div>`;
+  }
+  useUnitOf(goal);
+  const last = goal.progress.history.length ? goal.progress.history[0].date : null;
+  return `
+    <div class="member-row${own ? ' is-own' : ''}">
+      ${nameHtml}
+      <span class="member-bar"><span class="bar"><span class="${kind === 'behind' ? 'is-behind' : ''}" style="width:${s.percent}%"></span></span><span class="num-font pct">${s.percent}%</span></span>
+      <span class="member-pos">${renderMemberPosition(goal)}</span>
+      <span>${renderStatusBadge(s)}</span>
+      <span class="muted small">${relativeDay(last, today)}</span>
+    </div>`;
+}
+
+/** 아바타 글자: 세 글자 이상 이름은 두 번째 글자 (김주엘 → 주) */
+function memberInitial(name) {
+  const n = String(name || '?').trim();
+  const i = n.length > 2 ? 1 : 0;
+  return escapeHtml(n.slice(i, i + 1) || '?');
+}
+
+/** 그룹 상세(멤버): 같은 그룹 사람들의 "그룹에서 받은 목표" 진도 (개인 목표·이메일은 오지 않는다) */
+async function loadGroupPeers(groupId) {
+  groupState.loading = true;
+  groupState.error = null;
+  try {
+    const { data, error } = await getSupabase().rpc('study_planner_group_progress', { p_group: groupId });
+    if (error) throw error;
+    groupState.peers = data.map((r) => ({
+      userId: r.user_id, name: r.name || t('멤버'), isLeader: r.is_leader,
+      goal: r.goal && checkGoalShape(r.goal, 0) === null ? r.goal : null,
+    }));
+    groupState.loaded = true;
+  } catch (err) {
+    console.error('[group] 팀 진도 불러오기 실패:', err);
+    groupState.error = err.message || String(err);
+  }
+  groupState.loading = false;
+  if (parseRoute().view === 'group') render();
+}
+
+/** 멤버 화면: 받은 항목 하나의 팀 진도 표 (관리자 → 나 → 진행률 높은 순, 계획 없는 사람은 아래) */
+function renderPeerProgress(item, today) {
+  const people = new Map();
+  groupState.peers.forEach((p) => {
+    if (!people.has(p.userId)) people.set(p.userId, { name: p.name, isLeader: p.isLeader, goal: null });
+    const matches = p.goal && (p.isLeader ? p.goal.id === item.sourceGoalId : p.goal.groupItemId === item.id);
+    if (matches) people.get(p.userId).goal = p.goal;
+  });
+  // 내 줄은 서버 값 대신 이 기기의 최신 목표로
+  if (people.has(currentUser.id)) people.get(currentUser.id).goal = findGoalForGroupItem(appData.goals, item.id) || null;
+  const rows = [...people.entries()].map(([userId, p]) => {
+    const s = p.goal ? getGoalSummary(p.goal, undefined, today) : null;
+    return { ...p, me: userId === currentUser.id, s, kind: memberProgressKind(s) };
+  });
+  const rank = (r) => (r.isLeader ? 0 : r.me ? 1 : 2);
+  rows.sort((a, b) => rank(a) - rank(b) || (!!b.goal - !!a.goal) || (b.s ? b.s.percent : 0) - (a.s ? a.s.percent : 0) || a.name.localeCompare(b.name));
+  return `
+    <div class="member-table-wrap"><div class="member-table">
+      <div class="member-row is-head">${['멤버', '진행률', '현재 위치', '상태', '마지막 기록'].map((c) => `<span>${t(c)}</span>`).join('')}</div>
+      ${rows.map((r) => renderMemberProgressRow({
+        name: r.name, tag: r.isLeader ? t('관리자') : r.me ? t('나') : '', goal: r.goal, s: r.s, kind: r.kind, today,
+        href: r.me && r.goal ? `#/goal/${r.goal.id}` : null, own: r.me,
+      })).join('')}
+    </div></div>`;
+}
+
 function renderLeaderGroup(group) {
   const today = todayStr();
   const items = groupItems.filter((i) => i.groupId === group.id);
@@ -9811,7 +9903,6 @@ function renderLeaderGroup(group) {
   rows.forEach((r) => { counts[r.kind]++; });
 
   const code = (group.inviteCode || '').padEnd(6, ' ').slice(0, 6).split('');
-  const initial = (name) => escapeHtml(String(name || '?').trim().slice(name && name.length > 2 ? 1 : 0, (name && name.length > 2 ? 1 : 0) + 1));
 
   const itemRow = (it) => `
     <div class="shared-item ${items.length > 1 ? 'is-pickable' : ''} ${it.id === groupState.itemId ? 'is-selected' : ''}" ${items.length > 1 ? `data-action="pick-item" data-item="${escapeHtml(it.id)}"` : ''}>
@@ -9831,36 +9922,25 @@ function renderLeaderGroup(group) {
   const filtered = rows.filter((r) => groupState.filter === 'all' || r.kind === groupState.filter);
   const LIMIT = 8;
   const shown = groupState.showAll ? filtered : filtered.slice(0, LIMIT);
-  const progressRows = shown.map((r) => {
-    const name = escapeHtml(profileName(r.m));
-    if (!r.goal) {
-      return `
-        <div class="member-row">
-          <span class="member-name"><span class="avatar">${initial(profileName(r.m))}</span>${name}</span>
-          <span class="member-bar"><span class="bar"><span style="width:0"></span></span><span class="num-font pct">0%</span></span>
-          <span class="mono">—</span>
-          <span><span class="pill-outline">${t('계획 없음')}</span></span>
-          <span class="muted small">—</span>
-        </div>`;
-    }
-    useUnitOf(r.goal);
-    const last = r.goal.progress.history.length ? r.goal.progress.history[0].date : null;
-    return `
-      <div class="member-row">
-        <a class="member-name member-link" href="#/group/${escapeHtml(group.id)}/member/${escapeHtml(r.m.user_id)}/${escapeHtml(r.goal.id)}"><span class="avatar">${initial(profileName(r.m))}</span>${name}</a>
-        <span class="member-bar"><span class="bar"><span class="${r.kind === 'behind' ? 'is-behind' : ''}" style="width:${r.s.percent}%"></span></span><span class="num-font pct">${r.s.percent}%</span></span>
-        <span class="member-pos">${renderMemberPosition(r.goal)}</span>
-        <span>${renderStatusBadge(r.s)}</span>
-        <span class="muted small">${relativeDay(last, today)}</span>
-      </div>`;
-  }).join('');
+  const progressRows = shown.map((r) => renderMemberProgressRow({
+    name: profileName(r.m), goal: r.goal, s: r.s, kind: r.kind, today,
+    href: r.goal ? `#/group/${group.id}/member/${r.m.user_id}/${r.goal.id}` : null,
+  })).join('');
+
+  // 내 진도: 공유 원본인 내 목표를 맨 위에 (멤버 수·필터 숫자에는 넣지 않는다)
+  const own = item && item.sourceGoalId ? getGoal(item.sourceGoalId) : null;
+  let ownRow = '';
+  if (own && groupState.filter === 'all') {
+    const s = getGoalSummary(own, undefined, today);
+    ownRow = renderMemberProgressRow({ name: displayName(), tag: t('나'), goal: own, s, kind: memberProgressKind(s), today, href: `#/goal/${own.id}`, own: true });
+  }
 
   const me = { user_id: currentUser.id, name: displayName() };
   const manageRows = [{ m: me, leader: true }, ...groupState.members.map((m) => ({ m }))];
   const manageShown = groupState.showAll ? manageRows : manageRows.slice(0, LIMIT);
   const manageHtml = manageShown.map(({ m, leader }) => `
     <div class="manage-row">
-      <span class="avatar">${initial(m.name || profileName(m))}</span>
+      <span class="avatar">${memberInitial(m.name || profileName(m))}</span>
       <span class="manage-name"><span>${escapeHtml(leader ? m.name : profileName(m))}${leader ? ` <span class="muted">${t('(나)')}</span>` : ''}</span>${m.email ? `<span class="muted small">${escapeHtml(m.email)}</span>` : ''}</span>
       <span class="role-pill ${leader ? 'is-leader' : ''}">${leader ? t('관리자') : t('멤버')}</span>
       <span class="mono manage-date">${leader ? '' : timestampToDate(m.joined_at)}</span>
@@ -9936,7 +10016,7 @@ function renderLeaderGroup(group) {
         : !item ? `<p class="muted">${t('항목을 공유하면 멤버별 진도가 여기에 나와요.')}</p>`
         : `<div class="member-table-wrap"><div class="member-table">
             <div class="member-row is-head">${['멤버', '진행률', '현재 위치', '상태', '마지막 기록'].map((c) => `<span>${t(c)}</span>`).join('')}</div>
-            ${progressRows || `<p class="muted small member-empty">${t('해당하는 멤버가 없어요.')}</p>`}
+            ${ownRow}${progressRows || `<p class="muted small member-empty">${t('해당하는 멤버가 없어요.')}</p>`}
           </div></div>${more}`}
     </section>`;
 }
@@ -10562,6 +10642,9 @@ const EN = {
   '처음 로그인': 'First sign-in',
   '마지막 접속': 'Last seen',
   '(나)': '(me)',
+  '나': 'Me',
+  '팀 진도': 'Team progress',
+  '같은 그룹 사람들은 여기서 만든 계획의 진도를 서로 볼 수 있어요. 개인 목표는 보이지 않습니다.': 'Everyone in this group can see each other’s progress on plans made here. Personal goals stay private.',
   '{name} 우리 팀 지정': 'Add {name} to the team',
   "'{title}' 필독서를 삭제할까요?\n팀원들이 이미 세운 계획은 지워지지 않고 일반 목표로 남습니다.": "Delete the required book '{title}'?\nPlans team members already made won't be deleted; they'll stay as regular goals.",
   '삭제하지 못했습니다: {message}': 'Could not delete: {message}',
@@ -10717,12 +10800,11 @@ const EN = {
   '그룹 목록': 'Groups',
   "'{name}' 그룹에 참여할까요?": (p) => `Join the group '${p.name}'?`,
   '관리자: {name}': (p) => `Admin: ${p.name}`,
-  '참여하면 관리자가 공유한 목표로 계획을 세울 수 있고, 관리자는 그 목표의 진도만 볼 수 있어요. 개인 목표는 보이지 않습니다.': 'After joining you can plan the goals the admin shares. The admin can see progress on those goals only — never your personal goals.',
+  '참여하면 관리자가 공유한 목표로 계획을 세울 수 있고, 그 목표의 진도는 관리자와 같은 그룹 사람들이 볼 수 있어요. 개인 목표는 보이지 않습니다.': 'After joining you can plan the goals the admin shares. The admin and others in the group can see progress on those goals — never your personal goals.',
   '내가 관리자인 그룹': 'You manage this group',
   '그룹 나가기': 'Leave group',
   '공유된 목표': 'Shared goals',
   '관리자가 아직 공유한 목표가 없습니다.': 'The admin has not shared any goals yet.',
-  '관리자는 여기서 만든 계획의 진도만 볼 수 있어요. 개인 목표는 보이지 않습니다.': 'The admin can see progress only on plans made from these goals. Your personal goals stay private.',
   '아직 계획 없음': 'No plan yet',
   '계획 세운 멤버 {n}/{total}명': (p) => `${p.n}/${p.total} members planned`,
   '바뀐 내용 공유': 'Share changes',

@@ -1732,6 +1732,8 @@ tr.is-today .row-check:checked::after, .cal-cell.is-today .row-check:checked::af
 .member-row.is-head { padding: 0 4px 10px; border-bottom: 2px solid var(--text); font: 500 11px var(--mono); letter-spacing: .03em; color: var(--muted); }
 .member-name { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; color: var(--text); text-decoration: none; min-width: 0; }
 a.member-name:hover { text-decoration: underline; }
+.member-row.is-own { background: #f6f6f4; border-radius: 10px; }
+.member-row.is-own .chip-leader { margin-left: 2px; }
 .member-bar { display: flex; align-items: center; gap: 10px; }
 .member-bar .bar { flex: 1; height: 6px; border-radius: 9px; background: #ececea; }
 .member-bar .bar span { display: block; height: 100%; border-radius: 9px; background: var(--primary); }
@@ -2725,3 +2727,8 @@ tr.is-today .check-mark { color: #fff; }
 .member-pos { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .member-pos .pos-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .member-pos .pos-sub b { color: var(--text); font-weight: 700; }
+
+/* 멤버 화면: 팀 진도 */
+.peer-panel { margin-top: 20px; }
+.peer-panel h3 { margin: 0; font-size: 18px; }
+.peer-item-title { margin: 18px 0 8px; font-size: 15px; }
