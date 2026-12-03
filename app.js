@@ -8755,11 +8755,10 @@ async function drawPlanImage(goal, options) {
 
 /* ----- 내보내기 창 ----- */
 
-const exportState = { goal: null, options: null, canvas: null };
+const exportState = { goal: null, options: null, canvas: null, draw: null, fileName: null };
 
-async function openExportDialog(goal, options = null) {
-  exportState.goal = goal;
-  exportState.options = options || { basis: detailState.basis, range: 'all' };
+/** 이미지 내보내기 창 열기 (계획표·그룹 진도표 공용) */
+function openImageDialog(optionsHtml) {
   let dialog = document.getElementById('export-dialog');
   if (!dialog) {
     dialog = document.createElement('div');
@@ -8770,23 +8769,13 @@ async function openExportDialog(goal, options = null) {
     dialog.addEventListener('change', onExportDialogChange);
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeExportDialog(); });
   }
-  const bases = getBases(goal);
   dialog.innerHTML = `
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="export-title">
       <div class="modal-head">
         <h2 id="export-title" class="section-title">${t('이미지로 내보내기')}</h2>
         <button type="button" class="modal-x" data-action="export-close" aria-label="${t('닫기')}">×</button>
       </div>
-      <div class="export-options">
-        ${bases.length > 1 ? `
-          <div class="segmented export-seg">
-            ${bases.map((b) => `<label><input type="radio" name="export-basis" value="${b}" ${b === exportState.options.basis ? 'checked' : ''}> ${basisTabLabel(b)}</label>`).join('')}
-          </div>` : ''}
-        <div class="segmented export-seg">
-          <label><input type="radio" name="export-range" value="all" ${exportState.options.range === 'all' ? 'checked' : ''}> ${t('전체 기간')}</label>
-          <label><input type="radio" name="export-range" value="upcoming" ${exportState.options.range === 'upcoming' ? 'checked' : ''}> ${t('오늘부터')}</label>
-        </div>
-      </div>
+      ${optionsHtml}
       <div class="export-preview" id="export-preview"><span class="muted">${t('그리는 중…')}</span></div>
       <div class="modal-actions">
         <span id="export-status" class="export-status"></span>
@@ -8797,11 +8786,33 @@ async function openExportDialog(goal, options = null) {
     </div>`;
   dialog.hidden = false;
   document.body.classList.add('modal-open');
-  await redrawExport();
+  return redrawExport();
+}
+
+async function openExportDialog(goal, options = null) {
+  exportState.goal = goal;
+  exportState.options = options || { basis: detailState.basis, range: 'all' };
+  exportState.draw = () => drawPlanImage(exportState.goal, exportState.options);
+  exportState.fileName = () => {
+    const safe = exportState.goal.title.replace(/[\\/:*?"<>|]/g, '').trim() || t('계획표');
+    return t('{title}-계획표-{date}.png', { title: safe, date: todayStr() });
+  };
+  const bases = getBases(goal);
+  await openImageDialog(`
+      <div class="export-options">
+        ${bases.length > 1 ? `
+          <div class="segmented export-seg">
+            ${bases.map((b) => `<label><input type="radio" name="export-basis" value="${b}" ${b === exportState.options.basis ? 'checked' : ''}> ${basisTabLabel(b)}</label>`).join('')}
+          </div>` : ''}
+        <div class="segmented export-seg">
+          <label><input type="radio" name="export-range" value="all" ${exportState.options.range === 'all' ? 'checked' : ''}> ${t('전체 기간')}</label>
+          <label><input type="radio" name="export-range" value="upcoming" ${exportState.options.range === 'upcoming' ? 'checked' : ''}> ${t('오늘부터')}</label>
+        </div>
+      </div>`);
 }
 
 async function redrawExport() {
-  const canvas = await drawPlanImage(exportState.goal, exportState.options);
+  const canvas = await exportState.draw();
   exportState.canvas = canvas;
   const box = document.getElementById('export-preview');
   box.innerHTML = '';
@@ -8819,8 +8830,7 @@ function closeExportDialog() {
 }
 
 function exportFileName() {
-  const safe = exportState.goal.title.replace(/[\\/:*?"<>|]/g, '').trim() || t('계획표');
-  return t('{title}-계획표-{date}.png', { title: safe, date: todayStr() });
+  return exportState.fileName();
 }
 
 function canvasToBlob(canvas) {
@@ -9083,6 +9093,8 @@ function groupNameOf(groupId) {
 function describeShareContent(item) {
   const c = item.content || {};
   if (item.type === 'book' && c.chapters && c.chapters.length) {
+    const skipped = c.chapters.filter((ch) => ch.skip).length;
+    if (skipped) return t('읽을 {pages}페이지 · {n}개 챕터 (제외 {k}개)', { pages: bookTotalPages(c), n: c.chapters.length - skipped, k: skipped });
     return t('{pages}페이지 · {n}개 챕터', { pages: c.lastPage - c.chapters[0].startPage + 1, n: c.chapters.length });
   }
   if (item.type === 'lecture') return t('{n}개 강의', { n: (c.titles || []).length });
@@ -9404,6 +9416,224 @@ function renderGroupHeader(group, actions) {
     </div>`;
 }
 
+/** 공유 항목 하나의 멤버별 진도 (밀림 → 계획대로 → 앞섬 → 계획 없음, 이름순) */
+function groupProgressRows(item, today = todayStr()) {
+  const rows = groupState.members.map((m) => {
+    const entry = item && groupState.memberGoals.find((x) => x.userId === m.user_id && x.goal.groupItemId === item.id);
+    const s = entry ? getGoalSummary(entry.goal, undefined, today) : null;
+    return { m, goal: entry ? entry.goal : null, s, kind: memberProgressKind(s) };
+  });
+  const order = { behind: 0, on: 1, ahead: 2, none: 3 };
+  rows.sort((a, b) => order[a.kind] - order[b.kind] || profileName(a.m).localeCompare(profileName(b.m)));
+  return rows;
+}
+
+/** 진도표 이미지의 위치·완료 글자: { pos: 'p.57', done: '챕터 2/12 완료', sub: '2. …' } */
+function memberDoneParts(goal) {
+  useUnitOf(goal);
+  const cur = goal.progress.current;
+  if (goal.type === 'book') {
+    if (cur < bookFirstPage(goal.book)) return { pos: '—', done: t('아직 읽지 않음'), sub: '' };
+    const chs = includedChapterRanges(goal.book);
+    const done = completedChapterCount(goal.book, cur);
+    return { pos: `p.${cur}`, done: t('챕터 {done}/{total} 완료', { done, total: chs.length }), sub: done ? chs[done - 1].name : '' };
+  }
+  const basis = goal.type === 'bible' ? 'bible' : goal.type === 'custom' ? 'custom' : 'lecture';
+  const total = goal.type === 'bible' ? bibleTotalChapters(goal.bible) : goal.type === 'custom' ? goal.custom.total : goal.lecture.titles.length;
+  if (cur <= 0) return { pos: '—', done: t('아직 시작 전'), sub: '' };
+  const pos = goal.type === 'bible' ? formatBiblePosition(goal.bible, cur) : goal.type === 'custom' ? `${cur}${goal.custom.unit}` : lectureLabel(cur);
+  return { pos, done: `${formatFraction(cur, total, basis)} ${t('완료')}`, sub: '' };
+}
+
+/**
+ * 그룹 진도표 이미지 (가로 1600, 높이는 인원 수에 맞춤)
+ *  위: 날짜 · 그룹 이름 · 공유 항목 / 요약(계획대로·밀림·앞섬·계획 없음·평균 진행률)
+ *  아래: 이름 · 진행률 막대 · 현재 위치 · 완료(몇 분의 몇) · 상태 · 마지막 기록
+ *  관리자 본인 계획(공유 원본)이 있으면 맨 위에 "관리자" 줄로 넣는다.
+ */
+async function drawGroupProgressImage(group, item) {
+  await loadExportFonts();
+  const today = todayStr();
+  const rows = groupProgressRows(item, today).map((r) => ({ ...r, name: profileName(r.m) }));
+  const own = item.sourceGoalId ? getGoal(item.sourceGoalId) : null;
+  if (own) {
+    const s = getGoalSummary(own, undefined, today);
+    rows.unshift({ name: displayName(), goal: own, s, kind: memberProgressKind(s), leader: true });
+  }
+  const F = EXPORT_FONTS;
+  const C = { bg: '#e8e8e5', ink: '#141414', ink2: '#4a4a48', muted: '#6b6b68', faint: '#9a9a96', blue: '#3B5BA5', blueSoft: '#dfe4ef', soft: '#f3f3f1', line: '#ececea', white: '#ffffff' };
+  const W = 1600;
+  const PX = 56;
+  const HEAD = 300;
+  const ROW = 78;
+  const H = HEAD + 58 + Math.max(1, rows.length) * ROW + 96;
+  const font = (size, weight = 400, family = F.base) => `${weight} ${size}px ${family}`;
+  const fit = (ctx, text, maxW) => {
+    if (ctx.measureText(text).width <= maxW) return text;
+    let s2 = String(text);
+    while (s2.length > 1 && ctx.measureText(`${s2}…`).width > maxW) s2 = s2.slice(0, -1);
+    return `${s2}…`;
+  };
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = C.bg;
+  ctx.fillRect(0, 0, W, H);
+
+  /* 위: 날짜 · 그룹 이름 · 공유 항목 */
+  ctx.fillStyle = C.muted;
+  ctx.font = font(20, 500, F.mono);
+  ctx.fillText(`${today} (${weekdayLabel(today)}) · ${t('그룹 진도표')}`, PX, 70);
+  ctx.fillStyle = C.ink;
+  ctx.font = font(56, 800);
+  ctx.fillText(fit(ctx, group.name, W - PX * 2), PX, 140);
+  const sch = item.schedule;
+  const subParts = [item.title, describeShareContent(item)];
+  if (sch) subParts.push(`${formatShortDate(sch.startDate)} ~ ${formatShortDate(sch.dueDate)}`);
+  ctx.fillStyle = C.ink2;
+  ctx.font = font(24, 600);
+  ctx.fillText(fit(ctx, subParts.join(' · '), W - PX * 2), PX, 186);
+
+  /* 요약 알약 */
+  const planned = rows.filter((r) => r.goal);
+  const avg = planned.length ? Math.round(planned.reduce((n, r) => n + r.s.percent, 0) / planned.length) : 0;
+  const counts = { on: 0, behind: 0, ahead: 0, none: 0 };
+  rows.forEach((r) => { counts[r.kind]++; });
+  const pills = [
+    [t('평균 진행률'), `${avg}%`, true],
+    [t('계획대로'), counts.on, false], [t('밀림'), counts.behind, false], [t('앞섬'), counts.ahead, false], [t('계획 없음'), counts.none, false],
+  ];
+  let px = PX;
+  pills.forEach(([label, value, dark]) => {
+    ctx.font = font(20, 600);
+    const lw = ctx.measureText(label).width;
+    ctx.font = font(24, 800);
+    const vw = ctx.measureText(String(value)).width;
+    const w = 28 + lw + 10 + vw + 28;
+    ctx.fillStyle = dark ? C.ink : C.white;
+    ctx.beginPath();
+    ctx.roundRect(px, 214, w, 52, 26);
+    ctx.fill();
+    ctx.fillStyle = dark ? '#c9c9c4' : C.muted;
+    ctx.font = font(20, 600);
+    ctx.fillText(label, px + 28, 247);
+    ctx.fillStyle = dark ? C.white : C.ink;
+    ctx.font = font(24, 800);
+    ctx.fillText(String(value), px + 28 + lw + 10, 248);
+    px += w + 12;
+  });
+
+  /* 표 */
+  const TX = PX;
+  const TW = W - PX * 2;
+  const top = HEAD;
+  ctx.fillStyle = C.white;
+  ctx.beginPath();
+  ctx.roundRect(TX, top, TW, 58 + Math.max(1, rows.length) * ROW + 20, 22);
+  ctx.fill();
+  const col = { name: TX + 32, bar: TX + 300, pos: TX + 690, done: TX + 830, status: TX + 1170, last: TX + 1350 };
+  ctx.fillStyle = C.muted;
+  ctx.font = font(16, 500, F.mono);
+  [[t('멤버'), col.name], [t('진행률'), col.bar], [t('현재 위치'), col.pos], [t('완료'), col.done], [t('상태'), col.status], [t('마지막 기록'), col.last]]
+    .forEach(([label, x]) => ctx.fillText(label, x, top + 38));
+  ctx.fillStyle = C.ink;
+  ctx.fillRect(TX + 24, top + 54, TW - 48, 2);
+
+  if (!rows.length) {
+    ctx.fillStyle = C.muted;
+    ctx.font = font(22, 500);
+    ctx.fillText(t('아직 참여한 멤버가 없습니다. 초대 링크를 보내 주세요.'), col.name, top + 58 + 48);
+  }
+  rows.forEach((r, i) => {
+    const y = top + 58 + i * ROW;
+    const mid = y + ROW / 2;
+    if (i > 0) { ctx.fillStyle = C.line; ctx.fillRect(TX + 24, y, TW - 48, 1); }
+    // 이름 (+ 관리자 꼬리표)
+    ctx.fillStyle = C.ink;
+    ctx.font = font(24, 700);
+    const nm = fit(ctx, r.name, r.leader ? 150 : 240);
+    ctx.fillText(nm, col.name, mid + 8);
+    if (r.leader) {
+      const nw = ctx.measureText(nm).width;
+      ctx.font = font(15, 700);
+      const tw = ctx.measureText(t('관리자')).width + 20;
+      ctx.fillStyle = C.ink;
+      ctx.beginPath();
+      ctx.roundRect(col.name + nw + 10, mid - 13, tw, 26, 13);
+      ctx.fill();
+      ctx.fillStyle = C.white;
+      ctx.fillText(t('관리자'), col.name + nw + 20, mid + 5);
+    }
+    if (!r.goal) {
+      ctx.fillStyle = C.faint;
+      ctx.font = font(20, 500);
+      ctx.fillText(t('아직 계획 없음'), col.bar, mid + 7);
+      ctx.fillText('—', col.last, mid + 7);
+      return;
+    }
+    // 진행률 막대
+    const barW = 280;
+    ctx.fillStyle = C.line;
+    ctx.beginPath();
+    ctx.roundRect(col.bar, mid - 5, barW, 10, 5);
+    ctx.fill();
+    ctx.fillStyle = r.kind === 'behind' ? C.ink : C.blue;
+    if (r.s.percent > 0) {
+      ctx.beginPath();
+      ctx.roundRect(col.bar, mid - 5, Math.max(10, barW * r.s.percent / 100), 10, 5);
+      ctx.fill();
+    }
+    ctx.fillStyle = C.ink;
+    ctx.font = font(24, 700, F.num);
+    ctx.fillText(`${r.s.percent}%`, col.bar + barW + 16, mid + 9);
+    // 위치 · 완료
+    const parts = memberDoneParts(r.goal);
+    ctx.font = font(21, 600, F.mono);
+    ctx.fillText(fit(ctx, parts.pos, 130), col.pos, mid + 8);
+    ctx.font = font(21, 700);
+    ctx.fillText(fit(ctx, parts.done, 320), col.done, parts.sub ? mid - 2 : mid + 8);
+    if (parts.sub) {
+      ctx.fillStyle = C.muted;
+      ctx.font = font(16, 500);
+      ctx.fillText(fit(ctx, parts.sub, 320), col.done, mid + 22);
+    }
+    // 상태
+    const st = r.s ? exportStatus(r.s) : null;
+    ctx.font = font(18, 700);
+    const sw = ctx.measureText(st.text).width + 28;
+    ctx.fillStyle = st.blue ? C.blue : C.ink;
+    ctx.beginPath();
+    ctx.roundRect(col.status, mid - 17, Math.min(sw, 170), 34, 17);
+    ctx.fill();
+    ctx.fillStyle = C.white;
+    ctx.fillText(fit(ctx, st.text, 142), col.status + 14, mid + 6);
+    // 마지막 기록
+    const last = r.goal.progress.history.length ? r.goal.progress.history[0].date : null;
+    ctx.fillStyle = C.ink2;
+    ctx.font = font(20, 500);
+    ctx.fillText(relativeDay(last, today), col.last, mid + 7);
+  });
+
+  /* 아래: 앱 이름 */
+  ctx.fillStyle = C.muted;
+  ctx.font = font(18, 500);
+  ctx.textAlign = 'right';
+  ctx.fillText(t('오늘분량 · Today’s Dose'), W - PX, H - 36);
+  ctx.textAlign = 'left';
+  return canvas;
+}
+
+async function openGroupExportDialog(group, item) {
+  exportState.goal = null;
+  exportState.draw = () => drawGroupProgressImage(group, item);
+  exportState.fileName = () => {
+    const safe = `${group.name}-${item.title}`.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim() || t('진도표');
+    return t('{title}-진도표-{date}.png', { title: safe, date: todayStr() });
+  };
+  await openImageDialog('');
+}
+
 /** 멤버 화면: 받은 항목 → 계획 세우기 / 내 계획 보기 */
 function renderMemberGroup(group) {
   const today = todayStr();
@@ -9576,13 +9806,7 @@ function renderLeaderGroup(group) {
   const item = items.find((i) => i.id === groupState.itemId) || null;
 
   // 선택한 항목의 멤버별 진도
-  const rows = (loading ? [] : groupState.members).map((m) => {
-    const entry = item && groupState.memberGoals.find((x) => x.userId === m.user_id && x.goal.groupItemId === item.id);
-    const s = entry ? getGoalSummary(entry.goal, undefined, today) : null;
-    return { m, goal: entry ? entry.goal : null, s, kind: memberProgressKind(s) };
-  });
-  const order = { behind: 0, on: 1, ahead: 2, none: 3 };
-  rows.sort((a, b) => order[a.kind] - order[b.kind] || profileName(a.m).localeCompare(profileName(b.m)));
+  const rows = loading ? [] : groupProgressRows(item, today);
   const counts = { on: 0, behind: 0, ahead: 0, none: 0 };
   rows.forEach((r) => { counts[r.kind]++; });
 
@@ -9703,7 +9927,8 @@ function renderLeaderGroup(group) {
             <button type="button" role="tab" class="tab ${groupState.tab === k ? 'is-active' : ''}" data-action="group-tab" data-tab="${k}">${t(label)}</button>`).join('')}
         </div>
         ${groupState.tab === 'progress' && item ? `<div class="filter-pills">${filters.map(([k, label]) => `
-          <button type="button" class="filter-pill ${groupState.filter === k ? 'is-active' : ''}" data-action="group-filter" data-filter="${k}">${t(label)}${k === 'all' ? '' : ` ${counts[k]}`}</button>`).join('')}</div>` : ''}
+          <button type="button" class="filter-pill ${groupState.filter === k ? 'is-active' : ''}" data-action="group-filter" data-filter="${k}">${t(label)}${k === 'all' ? '' : ` ${counts[k]}`}</button>`).join('')}
+          ${!loading ? `<button type="button" class="btn btn-small btn-dark group-export-btn" data-action="group-export">${t('진도표 이미지')}</button>` : ''}</div>` : ''}
       </div>
       ${loading ? `<p class="muted">${t('불러오는 중…')}</p>`
         : groupState.tab === 'manage' ? `<div class="manage-list">${manageHtml}</div>${more}`
@@ -9797,6 +10022,9 @@ function bindGroupEvents(container, group) {
       } catch (err) {
         prompt(t('복사해서 쓰세요'), text);
       }
+    } else if (action === 'group-export') {
+      const item = groupItems.find((i) => i.id === groupState.itemId);
+      if (item) openGroupExportDialog(group, item);
     } else if (action === 'pick-item' || action === 'group-tab' || action === 'group-filter' || action === 'show-all') {
       if (action === 'pick-item') { groupState.itemId = btn.dataset.item; groupState.filter = 'all'; }
       if (action === 'group-tab') groupState.tab = btn.dataset.tab;
@@ -10205,6 +10433,12 @@ const EN = {
     'The admin changed this book (title, chapters or pages). Check the preview to apply the changes to your plan.',
   '반영 미리보기': 'Preview changes',
   '현재 위치': 'Current position',
+  '그룹 진도표': 'Group progress',
+  '진도표 이미지': 'Progress image',
+  '평균 진행률': 'Average progress',
+  '{title}-진도표-{date}.png': (p) => `${p.title}-progress-${p.date}.png`,
+  '진도표': 'progress',
+  '오늘분량 · Today’s Dose': 'Today’s Dose',
   '챕터 {done}/{total} 완료': (p) => `${p.done}/${p.total} chapters done`,
   '오늘 할 일': 'Today',
   '마지막으로 읽은 페이지': 'Last page read',
