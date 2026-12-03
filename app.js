@@ -4173,10 +4173,11 @@ function renderGoalForm(root, goal, bookId = null, groupItemId = null) {
               <span class="gf-sub-label">${t('쉬는 날짜')}</span>
               <div class="gf-field">
                 <div class="gf-inline">
-                  <input id="f-rest-date" type="date" class="gf-input gf-date-small" aria-label="${t('쉬는 날짜')}">
+                  <button type="button" class="btn btn-small btn-outline rd-toggle" id="rd-toggle" aria-expanded="false">${t('달력에서 고르기')}</button>
                   <input id="f-rest-label" type="text" class="gf-input" placeholder="${t('메모 (예: 수련회)')}" maxlength="30">
-                  <button type="button" class="btn btn-small btn-outline" id="add-rest-date">${t('+ 추가')}</button>
+                  <button type="button" class="btn btn-small btn-outline" id="add-rest-date" disabled>${t('+ 추가')}</button>
                 </div>
+                <div id="rd-cal" class="rd-cal" hidden></div>
                 <div id="rest-date-list" class="rest-date-list"></div>
               </div>
             </div>
@@ -4299,16 +4300,17 @@ function renderGoalForm(root, goal, bookId = null, groupItemId = null) {
   bindChapterEditor(form, updateFormView);
   bindLectureSelect(form, updateFormView);
   bindGfCover(form);
+  bindRestDatePicker(form, updateFormView);
   bindLectureAi(form, updateFormView);
   bindLibraryPicker(form);
   form.addEventListener('click', (e) => {
     if (e.target.id === 'add-rest-date') {
-      const dateEl = form.querySelector('#f-rest-date');
       const labelEl = form.querySelector('#f-rest-label');
-      if (!isValidDateStr(dateEl.value)) { dateEl.focus(); return; }
-      addRestDateChip({ date: dateEl.value, label: labelEl.value });
-      dateEl.value = '';
+      if (!rdState.pending.size) { openRestCal(form); return; }
+      rdState.pending.forEach((date) => addRestDateChip({ date, label: labelEl.value }));
+      rdState.pending.clear();
       labelEl.value = '';
+      closeRestCal(form);
       updateFormView();
       return;
     }
@@ -5217,6 +5219,123 @@ function addChapterRow(ch, before = null) {
   return tr;
 }
 
+/* ----- 쉬는 날짜 달력: 여러 날을 골라 한 번에 추가 ----- */
+
+const rdState = { month: null, pending: new Set(), anchor: null };
+
+function openRestCal(form) {
+  const cal = form.querySelector('#rd-cal');
+  if (!rdState.month) {
+    const start = form.querySelector('#f-start').value;
+    rdState.month = (isValidDateStr(start) && diffDays(todayStr(), start) > 0 ? start : todayStr()).slice(0, 8) + '01';
+  }
+  cal.hidden = false;
+  form.querySelector('#rd-toggle').setAttribute('aria-expanded', 'true');
+  renderRestCal(form);
+}
+
+function closeRestCal(form) {
+  form.querySelector('#rd-cal').hidden = true;
+  form.querySelector('#rd-toggle').setAttribute('aria-expanded', 'false');
+  updateRestAddButton(form);
+}
+
+/** "+ 추가" 버튼: 고른 날이 있을 때만, 개수와 함께 */
+function updateRestAddButton(form) {
+  const btn = form.querySelector('#add-rest-date');
+  const n = rdState.pending.size;
+  btn.disabled = n === 0;
+  btn.textContent = n ? t('+ {n}일 추가', { n }) : t('+ 추가');
+}
+
+function renderRestCal(form) {
+  const cal = form.querySelector('#rd-cal');
+  const first = parseDate(rdState.month);
+  const y = first.getFullYear();
+  const m = first.getMonth();
+  const start = form.querySelector('#f-start').value;
+  const due = form.querySelector('#f-due').value;
+  const hasRange = isValidDateStr(start) && isValidDateStr(due);
+  const restWeekdays = [...form.querySelectorAll('[name="rest-weekday"]:checked')].map((el) => Number(el.value));
+  const added = new Set(readRestDateChips().map((r) => r.date));
+  const today = todayStr();
+  const gridStart = addDays(rdState.month, -first.getDay());
+  const monthDays = new Date(y, m + 1, 0).getDate();
+  const cellCount = Math.ceil((first.getDay() + monthDays) / 7) * 7;
+  const cells = [];
+  for (let i = 0; i < cellCount; i += 1) {
+    const date = addDays(gridStart, i);
+    const d = parseDate(date);
+    const cls = ['rd-day'];
+    if (d.getMonth() !== m) cls.push('is-other');
+    if (hasRange && (diffDays(start, date) < 0 || diffDays(date, due) < 0)) cls.push('is-out');
+    if (restWeekdays.includes(d.getDay())) cls.push('is-rest-weekday');
+    if (date === today) cls.push('is-today');
+    if (added.has(date)) cls.push('is-added');
+    if (rdState.pending.has(date)) cls.push('is-picked');
+    const state = added.has(date) ? t('쉬는 날로 추가됨') : rdState.pending.has(date) ? t('고름') : '';
+    cells.push(`<button type="button" class="${cls.join(' ')}" data-rd-date="${date}" aria-pressed="${rdState.pending.has(date)}" aria-label="${escapeHtml(`${date}${state ? ` · ${state}` : ''}`)}">${d.getDate()}</button>`);
+  }
+  cal.innerHTML = `
+    <div class="rd-cal-head">
+      <button type="button" class="rd-nav" data-rd-nav="-1" aria-label="${t('이전 달')}">‹</button>
+      <b>${t('{y}년 {m}월', { y, m: m + 1 })}</b>
+      <button type="button" class="rd-nav" data-rd-nav="1" aria-label="${t('다음 달')}">›</button>
+    </div>
+    <div class="rd-cal-grid">
+      ${[0, 1, 2, 3, 4, 5, 6].map((w) => `<span class="rd-wd">${weekdayName(w)}</span>`).join('')}
+      ${cells.join('')}
+    </div>
+    <div class="rd-cal-foot">
+      <span class="muted small">${t('날짜를 눌러 여러 개 고르세요. Shift를 누른 채 누르면 사이 날짜까지 골라져요.')}</span>
+      <button type="button" class="btn btn-small btn-outline" data-rd-close>${t('닫기')}</button>
+    </div>`;
+  updateRestAddButton(form);
+}
+
+function bindRestDatePicker(form, onChange) {
+  rdState.month = null;
+  rdState.pending.clear();
+  rdState.anchor = null;
+  const cal = form.querySelector('#rd-cal');
+  form.querySelector('#rd-toggle').addEventListener('click', () => {
+    if (cal.hidden) openRestCal(form);
+    else closeRestCal(form);
+  });
+  cal.addEventListener('click', (e) => {
+    const nav = e.target.closest('[data-rd-nav]');
+    if (nav) {
+      const d = parseDate(rdState.month);
+      d.setMonth(d.getMonth() + Number(nav.dataset.rdNav));
+      rdState.month = formatDate(d);
+      renderRestCal(form);
+      return;
+    }
+    if (e.target.closest('[data-rd-close]')) { closeRestCal(form); return; }
+    const date = e.target.closest('[data-rd-date]')?.dataset.rdDate;
+    if (!date) return;
+    // 이미 쉬는 날로 추가된 날을 누르면 빼기
+    const chip = form.querySelector(`#rest-date-list [data-date="${date}"]`);
+    if (chip && !e.shiftKey) {
+      chip.remove();
+      onChange();
+    } else if (e.shiftKey && rdState.anchor) {
+      const [a, b] = diffDays(rdState.anchor, date) >= 0 ? [rdState.anchor, date] : [date, rdState.anchor];
+      for (let d = a; diffDays(d, b) >= 0; d = addDays(d, 1)) {
+        if (!form.querySelector(`#rest-date-list [data-date="${d}"]`)) rdState.pending.add(d);
+      }
+    } else if (rdState.pending.has(date)) {
+      rdState.pending.delete(date);
+    } else {
+      rdState.pending.add(date);
+    }
+    rdState.anchor = date;
+    // 다른 달 칸을 누르면 그 달로 넘어감
+    if (date.slice(0, 7) !== rdState.month.slice(0, 7)) rdState.month = date.slice(0, 8) + '01';
+    renderRestCal(form);
+  });
+}
+
 /** 쉬는 날 칩 추가 (같은 날짜가 있으면 메모만 바꿈), 날짜순 정렬 */
 function addRestDateChip({ date, label = '' }) {
   const list = document.getElementById('rest-date-list');
@@ -5342,6 +5461,8 @@ function collectFormInput() {
 /** 종류 전환, 끝 페이지 자동 계산, 합계 표시 */
 function updateFormView() {
   const input = collectFormInput();
+  const rdCal = document.getElementById('rd-cal');
+  if (rdCal && !rdCal.hidden) renderRestCal(rdCal.closest('form'));
   const isBook = input.type === 'book';
   const isBible = input.type === 'bible';
   document.querySelector('[data-section="book"]').hidden = !isBook;
@@ -9777,6 +9898,11 @@ const EN = {
   '(행사·일정 등으로 빠지는 특정 날짜)': "(specific dates you'll miss, e.g. for events)",
   '쉬는 날짜': 'Rest date',
   '메모 (예: 수련회)': 'Note (e.g. retreat)',
+  '달력에서 고르기': 'Pick on calendar',
+  '+ {n}일 추가': (p) => `+ Add ${p.n} day${p.n > 1 ? 's' : ''}`,
+  '쉬는 날로 추가됨': 'Added as a rest day',
+  '고름': 'Selected',
+  '날짜를 눌러 여러 개 고르세요. Shift를 누른 채 누르면 사이 날짜까지 골라져요.': 'Tap dates to pick several. Hold Shift to pick everything in between.',
   '+ 추가': '+ Add',
   '(그날은 평소보다 많이 배정)': '(more than usual is scheduled on these days)',
   '여유 있는 날짜': 'Extra date',
