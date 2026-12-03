@@ -1351,7 +1351,9 @@ function inputFromRequiredBook(goal, book) {
     ...goalToInput(goal),
     title: book.title,
     author: book.author || '',
-    chapters: book.chapters.map((c) => ({ name: c.name, startPage: c.startPage })),
+    // 내가 제외해 둔 챕터는 이름·시작 페이지가 같으면 그대로 제외
+    chapters: book.chapters.map((c) => ({ name: c.name, startPage: c.startPage,
+      ...(goal.book.chapters.some((g) => g.skip && g.name === c.name && g.startPage === c.startPage) ? { skip: true } : {}) })),
     lastPage: book.lastPage,
   };
 }
@@ -4038,6 +4040,8 @@ function renderGoalForm(root, goal, bookId = null, groupItemId = null) {
     if (existing) { navigate(`#/goal/${existing.id}`); return; }
   }
   const locked = !!requiredBook || !!groupItem;
+  // 도서관(배정) 책: 제목·챕터는 잠그지만, 안 읽을 챕터(제외)는 내가 고를 수 있다. 그룹 공유 책은 관리자가 정한 대로
+  const skipOnly = !!requiredBook && !groupItem;
   if (!langDraft) { gfCover.url = goal && goal.coverUrl ? goal.coverUrl : null; gfCover.busy = false; }
   const type = goal ? goal.type : groupItem ? groupItem.type : (langDraft && langDraft.type) || 'book';
   const started = isEdit && hasGoalStarted(goal);
@@ -4081,7 +4085,7 @@ function renderGoalForm(root, goal, bookId = null, groupItemId = null) {
         <span class="gf-kbd">${t('Tab 이동 · Enter 다음 칸 · {key} {action}', { key: submitKey, action: isEdit ? t('저장') : t('추가') })}</span>
         <img class="gf-hero" id="gf-hero" src="${typeImg[type]}" alt="">
       </div>
-      ${requiredBook ? `<p class="notice notice-info">${t('도서관에 있는 책입니다. 책 제목과 챕터는 관리자가 정하며, 여기서는 시작일·마감일·쉬는 요일만 정할 수 있습니다.')}</p>` : ''}
+      ${requiredBook ? `<p class="notice notice-info">${t('도서관에 있는 책입니다. 책 제목과 챕터는 관리자가 정하며, 여기서는 기간·쉬는 날과 안 읽을 챕터만 정할 수 있습니다.')}</p>` : ''}
       ${groupItem && !requiredBook ? `<p class="notice notice-info">${t("'{group}' 그룹의 {kind}예요. 날짜만 정하면 돼요.", { group: escapeHtml(groupNameOf(groupItem.groupId)), kind: t(sharedKindOf(groupItem.type).label) })}</p>` : ''}
       ${started ? `<p class="notice notice-row-soft">${t('진행 중인 목표입니다. 날짜·쉬는 요일·챕터·강의 목록을 바꾸면 원래 계획은 보관하고, 오늘부터 마감일까지 남은 분량을 다시 나눕니다. 저장하면 새 계획을 먼저 미리보기로 보여드립니다.')}</p>` : ''}
 
@@ -4159,9 +4163,10 @@ function renderGoalForm(root, goal, bookId = null, groupItemId = null) {
           </div>
         </div>
 
-        <div class="gf-row" ${locked ? 'hidden' : ''}>
-          <span class="gf-label"><i>${locked ? '' : no()}</i>${t('내용')}</span>
+        <div class="gf-row ${skipOnly ? 'is-skip-only' : ''}" ${locked && !skipOnly ? 'hidden' : ''}>
+          <span class="gf-label"><i>${locked && !skipOnly ? '' : no()}</i>${skipOnly ? t('안 읽을 챕터') : t('내용')}</span>
           <div class="gf-field" id="f-content" tabindex="-1">
+            ${skipOnly ? `<span class="gf-hint">${t('스터디 가이드·참고문헌처럼 안 읽을 챕터는 제외를 눌러 계획에서 빼요.')}</span>` : ''}
             <div data-section="book">
               ${renderChapterEditorHtml(v.lastPage)}
             </div>
@@ -4298,7 +4303,7 @@ function renderGoalForm(root, goal, bookId = null, groupItemId = null) {
   `;
   renderLectureRows(v.titles, durations);
 
-  fillChapterEditor(v.chapters, locked);
+  fillChapterEditor(v.chapters, locked, skipOnly);
   if (locked) lockSharedContentInputs(root);
   (v.restDates || []).forEach((x) => addRestDateChip(x));
   (v.extraDates || []).forEach((x) => addExtraDateChip(x));
@@ -4559,14 +4564,15 @@ function renderChapterEditorHtml(lastPage) {
 }
 
 /** 챕터 행 채우기. locked면 읽기 전용 (필독서) */
-function fillChapterEditor(chapters, locked = false) {
+function fillChapterEditor(chapters, locked = false, skipOnly = false) {
   const list = chapters && chapters.length ? chapters : [{ name: '', startPage: '' }];
   list.forEach((ch) => addChapterRow({ name: ch.name, startPage: Number.isFinite(Number(ch.startPage)) && ch.startPage !== '' ? ch.startPage : '', skip: !!ch.skip }));
   if (locked) {
     document.querySelectorAll('#chapter-rows input, #f-last-page').forEach((el) => { el.readOnly = true; });
     document.getElementById('add-chapter').hidden = true;
     document.querySelectorAll('.ch-del, .ch-insert, .drag-handle, .toc-tools, .ch-sel').forEach((el) => { el.hidden = true; });
-    document.querySelectorAll('.ch-skip').forEach((el) => { el.disabled = true; });
+    if (skipOnly) document.querySelectorAll('.ch-sel').forEach((el) => { el.hidden = false; });
+    else document.querySelectorAll('.ch-skip').forEach((el) => { el.disabled = true; });
     document.getElementById('chapter-rows').classList.add('is-locked');
   }
 }
@@ -10335,8 +10341,10 @@ const EN = {
   '배정된 책': 'Assigned book',
   '필독서 · 배정된 책': 'Required & assigned books',
   '도서관 책으로 계획 세우기': 'Plan a library book',
-  '도서관에 있는 책입니다. 책 제목과 챕터는 관리자가 정하며, 여기서는 시작일·마감일·쉬는 요일만 정할 수 있습니다.':
-    'This book is from the library. The admin sets the title and chapters; here you can only choose the start date, due date and rest days.',
+  '도서관에 있는 책입니다. 책 제목과 챕터는 관리자가 정하며, 여기서는 기간·쉬는 날과 안 읽을 챕터만 정할 수 있습니다.':
+    'This book is from the library. The admin sets the title and chapters; here you choose the dates, days off and any chapters to skip.',
+  '안 읽을 챕터': 'Chapters to skip',
+  '스터디 가이드·참고문헌처럼 안 읽을 챕터는 제외를 눌러 계획에서 빼요.': 'Tap Skip on chapters you won’t read, like study guides or references, to leave them out of the plan.',
   '도서관에서 고르기': 'Pick from library',
   '도서관에 있는 책을 고르면 제목과 챕터를 입력하지 않아도 됩니다.': "Pick a book from the library and you won't need to enter the title and chapters.",
   '아직 고를 수 있는 도서관 책이 없습니다.': 'There are no library books you can pick yet.',

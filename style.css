@@ -2715,3 +2715,8 @@ tr.is-today .check-mark { color: #fff; }
 #chapter-rows tr.is-skip .ch-start,
 #chapter-rows tr.is-skip .ch-end { color: #a5a5a0; text-decoration: line-through; }
 #chapter-rows tr.is-skip .ch-no { color: #b5b5b0; }
+/* 배정된 책: 제외만 고르기 */
+.is-skip-only .ai-toc, .is-skip-only #toc-result, .is-skip-only #toc-paste-panel, .is-skip-only #add-chapter,
+.is-skip-only .col-drag, .is-skip-only [data-ch-bulk="up"], .is-skip-only [data-ch-bulk="down"], .is-skip-only [data-ch-bulk="delete"] { display: none !important; }
+.is-skip-only .gf-hint { display: block; margin-bottom: 8px; }
+.is-skip-only .chapter-table .input[readonly] { background: transparent; }
